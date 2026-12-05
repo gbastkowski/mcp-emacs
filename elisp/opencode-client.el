@@ -1098,8 +1098,10 @@ The legacy _LINES argument is ignored.  FACE styles the section label."
       (when (or input (and output (not (string-empty-p output))) error-text)
         (opencode-client--faced (if expanded "  [TAB: collapse]" "  [TAB: expand]") 'shadow))
       "\n"
-      (unless (string-empty-p details)
-        (concat ":DETAILS:\n" details ":END:\n")))
+      (if expanded
+          (unless (string-empty-p details)
+            (concat ":DETAILS:\n" details ":END:\n"))
+        details))
      'opencode-client-tool-id pid
      'help-echo "TAB: expand or collapse this tool's input and result")))
 

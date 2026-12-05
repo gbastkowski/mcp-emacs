@@ -184,8 +184,13 @@
     (it "opens a tool call as a level-2 heading with a details drawer"
       (opencode-client--render)
       (check-that (string-match-p "^\\*\\* \\[tool: shell\\]" (buffer-string)))
-      (check-that (string-match-p ":DETAILS:" (buffer-string)))
-      (check-that (string-match-p ":END:" (buffer-string))))
+      (let ((opencode-client--expanded-tools '("m:call")))
+        (opencode-client--render)
+        (check-that (string-match-p ":DETAILS:" (buffer-string)))
+        (check-that (string-match-p ":END:" (buffer-string)))))
+    (it "keeps the collapsed tool output outside the drawer on one line each"
+      (opencode-client--render)
+      (check (string-match-p ":DETAILS:" (buffer-string)) nil))
     (it "opens a user text part as a level-1 heading"
       (opencode-client--put-part backend "later" "later:user"
                                  '((type . "text") (role . "user") (text . "Hi")))
