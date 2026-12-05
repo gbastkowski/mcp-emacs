@@ -14,7 +14,7 @@
 ;; parse its stream-json output, and render the conversation into an
 ;; ordinary Emacs buffer.  This is the non-`eat' runner from issue #40,
 ;; modelled on `opencode-client.el' (stream parse -> event model -> render
-;; into a `special-mode' buffer).
+;; into an org buffer).
 ;;
 ;; Two things differ from the opencode backend:
 ;;
@@ -61,14 +61,6 @@
 (require 'subr-x)
 (require 'agent-backend)
 (require 'agent-prompt)
-
-;; Soft dependency: prose is fontified as markdown when `markdown-mode' is
-;; installed, and rendered plain when it is not (see
-;; `claude-client--fontify-markdown').  The popup output window takes the
-;; same optional dependency.
-(require 'markdown-mode nil t)
-(declare-function gfm-view-mode "markdown-mode" ())
-(defvar markdown-fontify-code-blocks-natively)
 
 ;;;; Customization
 
@@ -850,8 +842,8 @@ Returns the drained notes, oldest first, and clears the queue."
 ;;
 ;; The chrome (what the harness did) is faced separately from the model's
 ;; own prose (what it said), so the two are distinguishable at a glance.
-;; Prose is fontified as markdown instead, because that is what the model
-;; emits -- see `claude-client--fontify-markdown'.
+;; Prose is rendered as org by `agent-backend-org-prose', which is what
+;; org fontifies and folds.
 
 (defface claude-client-banner-face
   '((t :inherit shadow :weight bold))
@@ -895,41 +887,11 @@ Returns the drained notes, oldest first, and clears the queue."
 
 ;;;; Rendering
 
-(defvar claude-client--fontify-buffer nil
-  "Scratch buffer used to fontify markdown, or nil before first use.")
-
-(defun claude-client--fontify-markdown (text)
-  "Return TEXT with markdown text properties applied.
-Fontification happens in a scratch buffer whose properties are copied
-out, so no markdown mode is ever active in the conversation buffer and
-its own keymap is untouched.  When `markdown-mode' is absent TEXT is
-returned unchanged: prose then reads plain, which is worse than
-fontified but better than refusing to render."
-  (if (or (string-empty-p text) (not (fboundp 'gfm-view-mode)))
-      text
-    (unless (buffer-live-p claude-client--fontify-buffer)
-      (setq claude-client--fontify-buffer
-            (get-buffer-create " *claude-client-fontify*")))
-    (with-current-buffer claude-client--fontify-buffer
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert text)
-        ;; Re-entering the mode per call is wasteful but keeps this a pure
-        ;; function of TEXT; the buffer is small and off-screen.
-        (setq-local markdown-fontify-code-blocks-natively t)
-        (delay-mode-hooks (gfm-view-mode))
-        (setq-local markdown-fontify-code-blocks-natively t)
-        (font-lock-flush)
-        (font-lock-ensure)
-        (buffer-string)))))
-
 (defun claude-client--faced (text face)
   "Return TEXT propertized with FACE.
-Uses the `face' property, not `font-lock-face': the conversation buffer
-derives from `special-mode' and runs with `font-lock-mode' off, where
-`font-lock-face' has no effect.  This is also the property
-`markdown-mode' leaves on the fontified prose, so chrome and prose carry
-their faces the same way."
+Uses the `face' property rather than `font-lock-face': the chrome must
+keep its colour whatever font-lock decides for the surrounding org text,
+and `face' outranks `font-lock-face' in a fontified buffer."
   (propertize text 'face face))
 
 (defconst claude-client--tool-input-keys
@@ -1000,9 +962,10 @@ without re-deriving positions."
 
 (defun claude-client--render-event (event &optional index)
   "Return a display string for EVENT, or nil to skip it.
-Structural chrome carries its own face; the model's prose is fontified
-as markdown.  The plain text is kept stable -- callers and tests match
-on it -- so this only adds properties.
+Structural chrome carries its own face; the model's prose is rendered as
+org by `agent-backend-org-prose'.  A prompt opens a level-1 heading, a
+tool call a level-2 heading, and its output a `:RESULT:' drawer, so the
+conversation is an org outline the human can fold (issue #127).
 
 INDEX is EVENT's position in `claude-client--events', needed only by
 tool results to track expansion; it is optional so that callers and
@@ -1012,9 +975,9 @@ tests can render a lone event."
      (claude-client--faced
       (format "── claude %s ──" (or (plist-get event :model) ""))
       'claude-client-banner-face))
-    ('text (claude-client--fontify-markdown (or (plist-get event :text) "")))
+    ('text (agent-backend-org-prose (or (plist-get event :text) "")))
     ('tool-use
-     (concat "  "
+     (concat "** "
              (claude-client--faced (format "[tool: %s]" (plist-get event :name))
                                    'claude-client-tool-face)
              (when-let* ((input (claude-client--tool-input-summary event)))
@@ -1051,8 +1014,9 @@ tests can render a lone event."
       'claude-client-pending-face))
     ('prompt
      (concat "\n"
-             (claude-client--faced (format ">>> %s" (plist-get event :text))
-                                   'claude-client-prompt-face)))
+             (claude-client--faced
+              (format "* >>> %s" (agent-backend-org-heading (plist-get event :text)))
+              'claude-client-prompt-face)))
     ('note
      (concat (claude-client--faced (format "> %s" (plist-get event :text))
                                    'claude-client-note-face)
@@ -1069,9 +1033,10 @@ tests can render a lone event."
 
 (defun claude-client--render ()
   "Re-render this buffer's event log.
-Each tool result's rows carry a `claude-client-result' property holding
-its event index, so `claude-client-toggle-tool-result' can act on the
-result under point."
+A tool result is wrapped in a `:RESULT:' drawer, so its output folds
+away in the org outline.  Each result's rows carry a
+`claude-client-result' property holding its event index, so
+`claude-client-toggle-tool-result' can act on the result under point."
   (let ((at-end (eobp))
         (inhibit-read-only t)
         (index -1))
@@ -1079,10 +1044,13 @@ result under point."
     (dolist (event claude-client--events)
       (setq index (1+ index))
       (when-let* ((s (claude-client--render-event event index)))
-        (let ((start (point)))
+        (let* ((result (eq (plist-get event :kind) 'tool-result))
+               (start (point)))
+          (when result (insert ":RESULT:\n"))
           (insert s)
           (unless (string-suffix-p "\n" s) (insert "\n"))
-          (when (eq (plist-get event :kind) 'tool-result)
+          (when result (insert ":END:\n"))
+          (when result
             (put-text-property start (point) 'claude-client-result index)))))
     (when at-end (goto-char (point-max)))))
 
@@ -1118,6 +1086,16 @@ somewhere unrelated."
       (claude-client--render)
       (goto-char (point-min))
       (forward-line (1- line)))))
+
+(defun claude-client-tab ()
+  "Toggle the tool result at point, or fold the org outline.
+TAB keeps its result-expansion meaning where a result is under point;
+everywhere else it must stay org's own folding key, which is what the
+outline is for (issue #127)."
+  (interactive)
+  (if (claude-client--result-at-point)
+      (claude-client-toggle-tool-result)
+    (org-cycle)))
 
 ;;;; Turns
 
@@ -1941,7 +1919,7 @@ count (issue #76)."
     ("i"       "interrupt the turn, keeping the session")
     ("r"       "resume a past session here")
     ("A"       "start another conversation, leaving this one working")
-    ("TAB"     "expand or collapse the tool result at point")
+    ("TAB"     "expand the tool result at point, else fold the org outline")
     ("?"       "toggle this help")
     ("C-c C-q" "kill the CLI process for this buffer")
     ("C-c C-r" "resume, by session id")
@@ -2015,7 +1993,7 @@ window behind to clean up by hand."
     (define-key map (kbd "i") #'claude-client-interrupt)
     (define-key map (kbd "A") #'agent-backend-start-another)
     (define-key map (kbd "?") #'claude-client-help)
-    (define-key map (kbd "TAB") #'claude-client-toggle-tool-result)
+    (define-key map (kbd "TAB") #'claude-client-tab)
     (define-key map (kbd "C-c C-p") #'claude-client-show-allowlist)
     (define-key map (kbd "C-c C-w") #'claude-client-rewind)
     map)
@@ -2033,7 +2011,7 @@ re-registers them.  The evil-safe `C-c'-prefixed vocabulary lives in
     ("?" . claude-client-help)
     ;; Not single-letter, but evil's motion state does claim TAB
     ;; (`evil-jump-forward'), so it needs re-registering the same way.
-    ("TAB" . claude-client-toggle-tool-result))
+    ("TAB" . claude-client-tab))
   "The single-letter bindings to re-register with evil.
 Deliberately a subset of `claude-client-mode-map': `k' and `g' are left
 to evil.  Both are vim motions (`evil-previous-line', the `gg' prefix)

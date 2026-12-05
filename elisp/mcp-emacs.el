@@ -1337,6 +1337,7 @@ file."
     (define-key map (kbd "C-c C-c") #'mcp-emacs--apply-diff-inline-accept)
     (define-key map (kbd "C-c C-k") #'mcp-emacs--apply-diff-inline-reject)
     (define-key map (kbd "C-c C-e") #'mcp-emacs--apply-diff-inline-jump)
+    (define-key map (kbd "TAB") #'mcp-emacs--apply-diff-inline-tab)
     map)
   "Keymap for `mcp-emacs--apply-diff-inline-mode'.")
 
@@ -1443,6 +1444,36 @@ unified-diff hunk header (\"@@ -N +M @@\") is an outline heading the
 human can collapse; the buffer's previous regexp and minor-mode state
 are restored when the review resolves.")
 
+(defun mcp-emacs--apply-diff-inline-hunk-header-p ()
+  "Non-nil when point is on a hunk header of the inline diff review."
+  (save-excursion
+    (beginning-of-line)
+    (looking-at-p mcp-emacs--apply-diff-outline-regexp)))
+
+(defun mcp-emacs--apply-diff-inline-tab ()
+  "Show or hide the diff hunk at point, else leave TAB to the buffer.
+Only a folded large diff needs this: its hunk headers are outline
+headings through `outline-regexp', but the conversation buffer is an
+org buffer (issue #127), whose own TAB (`org-cycle') looks for stars and
+therefore cannot reach a hunk.  The direction is decided by
+`invisible-p' rather than by `outline-invisible-p', because org flags
+its folds with its own `invisible' value, which the outline commands do
+not otherwise recognise."
+  (interactive)
+  (if (and (plist-get mcp-emacs--apply-diff-inline-data :outline)
+           (mcp-emacs--apply-diff-inline-hunk-header-p))
+      (save-excursion
+        (forward-line 1)
+        (if (invisible-p (point))
+            (outline-show-subtree)
+          (outline-hide-subtree)))
+    ;; Not on a hunk header: TAB keeps whatever the buffer's major mode
+    ;; gave it (tool expansion in the client modes).
+    (let ((command (lookup-key (current-local-map) (kbd "TAB"))))
+      (if (commandp command)
+          (call-interactively command)
+        (user-error "No TAB command in this buffer")))))
+
 (defun mcp-emacs--inline-review (buffer-a buffer-b entry-content result
                                    &optional on-resolve diff-text)
   "Render an apply-diff review inline in the conversation buffer.
@@ -1469,6 +1500,11 @@ fell back."
                                  on-resolve)
       (let* ((text (or diff-text
                        (mcp-emacs--apply-diff-unified buffer-a buffer-b)))
+             ;; A diff above the inline limit would dump an unreadable wall
+             ;; into the conversation; it is folded hunk by hunk instead.
+             (fold-p (and text
+                          (> (length (split-string text "\n" t))
+                             mcp-emacs-apply-diff-inline-limit)))
              (claimed (list nil))
              (control-cell (list nil))
              (st (list :buffer-a buffer-a :buffer-b buffer-b
@@ -1486,16 +1522,14 @@ fell back."
                           (or text "")
                           (if (and text (string-empty-p text))
                               "(no differences)\n" "")
-                          "C-c C-c accept, C-c C-k reject, C-c C-e ediff\n"))
+                          (if fold-p
+                              "C-c C-c accept, C-c C-k reject, C-c C-e ediff, TAB folds a hunk\n"
+                            "C-c C-c accept, C-c C-k reject, C-c C-e ediff\n")))
                 (setq-local mcp-emacs--apply-diff-inline-data st)
                 (mcp-emacs--apply-diff-inline-mode 1)
-                ;; A diff above the inline limit would dump an unreadable
-                ;; wall into the conversation; fold it hunk by hunk instead.
                 ;; The prior outline state goes into the session plist so the
                 ;; teardown can put the buffer back.
-                (when (and text
-                           (> (length (split-string text "\n" t))
-                              mcp-emacs-apply-diff-inline-limit))
+                (when fold-p
                   (plist-put st :outline
                              (list outline-minor-mode outline-regexp))
                   (unless outline-minor-mode (outline-minor-mode 1))

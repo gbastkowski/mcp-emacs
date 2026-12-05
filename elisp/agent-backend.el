@@ -41,6 +41,7 @@
 
 (require 'eieio)
 (require 'cl-lib)
+(require 'org)
 (require 'seq)
 (require 'subr-x)
 (require 'tabulated-list)
@@ -918,6 +919,7 @@ what you mean."
 
 (defvar agent-backend-mode-map
   (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "q") #'quit-window)
     (define-key map (kbd "C-c C-s") #'agent-backend-input-command)
     (define-key map (kbd "C-c C-i") #'agent-backend-interrupt-command)
     (define-key map (kbd "C-c C-q") #'agent-backend-quit-command)
@@ -926,16 +928,101 @@ what you mean."
   "Keymap for `agent-backend-mode'.
 The shared, C-c-prefixed vocabulary; per-backend extra keys stay in the
 derived mode maps (claude-client-mode-map, opencode-client-mode-map).
+`q' is bound here because the mode no longer descends from
+`special-mode', which used to supply it (issue #127).
 
 There is deliberately no note key: `C-c C-s' takes whatever you have to
 say whether or not a turn is running, so a second key that differed only
 mid-turn was a distinction to make rather than a choice worth having
 (issue #69).")
 
-(define-derived-mode agent-backend-mode special-mode "agent"
+;;;; Org rendering
+
+(defconst agent-backend--fence-open-regexp
+  "\\`[ \t]*\\(?:```\\|~~~\\)\\([^ \t\n]*\\)[ \t]*\\'"
+  "A markdown fence opening a code block, capturing its info string.")
+
+(defconst agent-backend--fence-close-regexp
+  "\\`[ \t]*\\(?:```\\|~~~\\)[ \t]*\\'"
+  "A markdown fence closing a code block.")
+
+(defconst agent-backend--src-language-alist
+  '(("sh" . "bash") ("shell" . "bash") ("zsh" . "bash")
+    ("elisp" . "emacs-lisp") ("emacs_lisp" . "emacs-lisp"))
+  "Info strings whose org babel name differs from the markdown one.")
+
+(defun agent-backend-org-heading (text)
+  "Return TEXT on one line, suitable for an org heading.
+Newlines and runs of whitespace collapse to single spaces: a heading is
+one line, and a prompt pasted from a terminal often is not."
+  (string-trim (replace-regexp-in-string "[ \t\n\r]+" " " (or text ""))))
+
+(defun agent-backend--org-language (info)
+  "Return the org babel language named by fence INFO, or nil."
+  (when (and info (not (string-empty-p info)))
+    (let ((lang (downcase info)))
+      (or (cdr (assoc lang agent-backend--src-language-alist)) lang))))
+
+(defun agent-backend--org-emphasis (line)
+  "Return LINE with markdown bold and inline code spelled as org.
+Best effort only: italics, links and tables keep their markdown
+spelling, which reads acceptably as org prose."
+  (let ((line (replace-regexp-in-string "\\*\\*\\([^ \t\n][^\n]*?\\)\\*\\*"
+                                        "*\\1*" line)))
+    (replace-regexp-in-string "`\\([^`\n]+\\)`" "~\\1~" line)))
+
+(defun agent-backend--org-escape-structure (line)
+  "Return LINE unable to open a heading, drawer or org keyword.
+Model prose is data: a bullet that happens to start with a star, or a
+line that looks like `:PROPERTIES:', must not restructure the transcript
+around it.  One leading space is enough -- org only sees those forms at
+column zero -- and leaves the text readable."
+  (if (string-match-p "\\`\\(?:\\*+ \\|#\\+\\|:[A-Za-z][A-Za-z0-9_-]*:\\)" line)
+      (concat " " line)
+    line))
+
+(defun agent-backend-org-prose (text)
+  "Return TEXT as org body text for a conversation buffer.
+Fenced code blocks become `#+begin_src' blocks carrying the fence's
+language, so org fontifies and folds them; an unlabelled fence becomes
+`#+begin_example'.  Outside a block, bold and inline code become org
+emphasis, and a line that would otherwise open a heading, a drawer or an
+org keyword is indented by one space.  Code content is passed through
+untouched."
+  (if (or (null text) (string-empty-p text))
+      ""
+    (let ((lines (split-string text "\n"))
+          (in-block nil)
+          (end-marker nil)
+          (out nil))
+      (dolist (line lines)
+        (cond
+         (in-block
+          (if (string-match-p agent-backend--fence-close-regexp line)
+              (progn (push end-marker out) (setq in-block nil end-marker nil))
+            (push line out)))
+         ((string-match agent-backend--fence-open-regexp line)
+          (let ((lang (agent-backend--org-language (match-string 1 line))))
+            (if lang
+                (progn (push (format "#+begin_src %s" lang) out)
+                       (setq end-marker "#+end_src"))
+              (push "#+begin_example" out)
+              (setq end-marker "#+end_example"))
+            (setq in-block t)))
+         (t (push (agent-backend--org-escape-structure
+                   (agent-backend--org-emphasis line))
+                  out))))
+      (when in-block (push end-marker out))
+      (mapconcat #'identity (nreverse out) "\n"))))
+
+(define-derived-mode agent-backend-mode org-mode "agent"
   "Major mode for a conversation buffer driven by an `agent-backend'.
-The backend instance lives in the buffer-local `agent-backend--instance'."
+The backend instance lives in the buffer-local `agent-backend--instance'.
+The buffer is an org buffer so a turn is an outline (prompt, tool calls,
+results) and model prose fontifies and folds as org; it stays read-only
+for the human, since input goes through the minibuffer prompt."
   (setq-local truncate-lines nil)
+  (setq-local buffer-read-only t)
   ;; The standing turn-state indicator (issue #76): one `:eval' slot whose
   ;; form reads this buffer's own instance, so every conversation buffer
   ;; reports working / idle / finished, with the elapsed time while working.

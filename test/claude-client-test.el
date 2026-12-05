@@ -387,8 +387,8 @@ records."
   (let ((buf (claude-test--buffer)))
     (unwind-protect
         (with-current-buffer buf
-          (it "derives from `special-mode'"
-            (check (derived-mode-p 'special-mode) 'special-mode))
+          (it "derives from `org-mode'"
+            (check (derived-mode-p 'org-mode) 'org-mode))
           (it "leaves the conversation read-only for the human"
             (check buffer-read-only t)))
       (kill-buffer buf))))
@@ -445,8 +445,10 @@ records."
 (describe "rendering a tool-use event"
   (let ((s (claude-client--render-event
             '(:kind tool-use :name "apply_diff" :input ((path . "/tmp/x"))))))
+    (it "opens a level-2 org heading"
+      (check (substring-no-properties s 0 3) "** "))
     (it "faces the tool name"
-      (check (claude-test--face-at s 2) 'claude-client-tool-face))
+      (check (claude-test--face-at s 3) 'claude-client-tool-face))
     (it "shows the tool's input beside the call"
       (check-that (string-match-p "/tmp/x" (substring-no-properties s))))
     (it "faces the input apart from the name"
@@ -465,7 +467,7 @@ records."
 
   (let ((s (claude-client--render-event '(:kind tool-use :name "bare"))))
     (it "renders a call with no input as just the tool name"
-      (check (substring-no-properties s) "  [tool: bare]"))))
+      (check (substring-no-properties s) "** [tool: bare]"))))
 
 ;; A note not yet delivered is marked, and the marker is faced apart from
 ;; the note itself.
@@ -734,29 +736,51 @@ records."
 ;; TAB is bound in the mode map, and re-registered for evil -- motion
 ;; state claims it as `evil-jump-forward', so without that it is dead.
 (describe "the TAB binding"
-  (it "toggles a tool result in the plain-Emacs map"
+  (it "dispatches to `claude-client-tab' in the plain-Emacs map"
     (check (lookup-key claude-client-mode-map (kbd "TAB"))
-           #'claude-client-toggle-tool-result))
+           #'claude-client-tab))
   (it "is re-registered for evil, which would otherwise claim it as a motion"
     (check (cdr (assoc "TAB" claude-client--evil-keys))
-           'claude-client-toggle-tool-result)))
+           'claude-client-tab)))
 
-;; Prose keeps its exact text either way; only the properties differ.
-(describe "rendering prose as markdown"
-  (let* ((prose "Use **bold** and `code`.\n")
-         (s (claude-client--render-event (list :kind 'text :text prose))))
-    (it "keeps the prose text exactly, changing only its properties"
-      (check (substring-no-properties s) prose))
-    (if (fboundp 'gfm-view-mode)
-        (it "fontifies the prose when markdown-mode is available"
-          (check (and (text-properties-at 6 s) t) t))
-      ;; Without `markdown-mode' the client must still render, plain.
-      (it "still renders, plain, without markdown-mode"
-        (check (text-properties-at 6 s) nil))))
+;; Prose is org text now (issue #127): emphasis changes spelling, fences
+;; become source blocks, and everything else keeps its exact text.
+(describe "rendering prose as org"
+  (let ((s (claude-client--render-event '(:kind text :text "Use **bold** and `code`."))))
+    (it "spells markdown emphasis the org way"
+      (check (substring-no-properties s) "Use *bold* and ~code~.")))
+  (let ((s (claude-client--render-event '(:kind text :text "```bash\necho hi\n```"))))
+    (it "renders a fenced block as an org source block"
+      (check (substring-no-properties s) "#+begin_src bash\necho hi\n#+end_src")))
+  (let ((s (claude-client--render-event '(:kind text :text "* not a heading"))))
+    (it "keeps prose from opening a heading"
+      (check (substring-no-properties s) " * not a heading")))
 
   (let ((s (claude-client--render-event '(:kind text :text ""))))
     (it "renders empty prose as the empty string rather than nothing"
       (check s ""))))
+
+(describe "the org outline"
+  (it "the prompt opens a level-1 heading"
+    (check (substring-no-properties
+            (claude-client--render-event '(:kind prompt :text "do the thing")))
+           "\n* >>> do the thing"))
+  (it "keeps a multi-line prompt on the heading line"
+    (check (substring-no-properties
+            (claude-client--render-event '(:kind prompt :text "one\ntwo")))
+           "\n* >>> one two"))
+  (let ((buf (claude-test--buffer)))
+    (unwind-protect
+        (with-current-buffer buf
+          (setq claude-client--events
+                (list '(:kind tool-use :name "Bash")
+                      '(:kind tool-result :text "one\ntwo")))
+          (claude-client--render)
+          (it "puts a tool result in a foldable drawer"
+            (check-that (with-current-buffer buf
+                          (string-match-p "\\`\\*\\* \\[tool: Bash\\]\n:RESULT:\n"
+                                          (buffer-string))))))
+      (kill-buffer buf))))
 
 (describe "claude-client--render-event on an unknown kind"
   (it "renders nothing rather than guessing"
@@ -1838,8 +1862,13 @@ ROOT-FN supplies the project root; ON-DELETE, when given, replaces
           (it "inherits the parent mode's evil-safe C-c C-s"
             (check (lookup-key agent-backend-mode-map (kbd "C-c C-s"))
                    'agent-backend-input-command))
-          (it "leaves C-c C-n unbound, mirroring the dropped `n'"
-            (check (lookup-key agent-backend-mode-map (kbd "C-c C-n")) nil))
+          (it "leaves bare `n' unbound, mirroring the dropped note key"
+            (check (lookup-key agent-backend-mode-map (kbd "n")) nil))
+          ;; C-c C-n now comes from `org-mode-map' (`outline-next-visible-heading')
+          ;; with the org parent mode; it is outline motion, not a note key.
+          (it "keeps org's C-c C-n motion from the parent mode"
+            (check (lookup-key agent-backend-mode-map (kbd "C-c C-n"))
+                   'outline-next-visible-heading))
           ;; Guarded so a snipe-less Emacs is a no-op rather than an error.
           (it "makes `claude-client--setup-evil' a no-op without evil, not an error"
             (check (progn (claude-client--setup-evil) :no-error) :no-error)))
