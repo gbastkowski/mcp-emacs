@@ -306,6 +306,53 @@
     (check (lookup-key agent-backend-mode-map (kbd "C-c C-i"))
            'agent-backend-interrupt-command)))
 
+;; The conversation buffer is an org buffer (issue #127): a turn is an
+;; outline, so prose can fold and code blocks fontify.
+(describe "agent-backend-mode as an org buffer"
+  (let ((buf (get-buffer-create "*agent-backend-org*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (agent-backend-mode)
+          (it "derives from `org-mode'"
+            (check (derived-mode-p 'org-mode) 'org-mode))
+          (it "stays read-only for the human"
+            (check buffer-read-only t))
+          (it "binds `q' here, since `special-mode' no longer supplies it"
+            (check (lookup-key agent-backend-mode-map (kbd "q")) 'quit-window)))
+      (kill-buffer buf))))
+
+(describe "agent-backend-org-prose"
+  (it "turns a labelled fence into a source block"
+    (check (agent-backend-org-prose "run:\n```bash\necho hi\n```\n")
+           "run:\n#+begin_src bash\necho hi\n#+end_src\n"))
+  (it "names the language the way babel does"
+    (check (agent-backend-org-prose "```elisp\n(+ 1 2)\n```")
+           "#+begin_src emacs-lisp\n(+ 1 2)\n#+end_src"))
+  (it "turns an unlabelled fence into an example block"
+    (check (agent-backend-org-prose "```\nplain\n```")
+           "#+begin_example\nplain\n#+end_example"))
+  (it "leaves code content byte-identical"
+    (check (agent-backend-org-prose "```\n* not a heading\n`x` **y**\n```")
+           "#+begin_example\n* not a heading\n`x` **y**\n#+end_example"))
+  (it "closes a fence the model never closed"
+    (check (agent-backend-org-prose "```sh\necho hi")
+           "#+begin_src bash\necho hi\n#+end_src"))
+  (it "escapes a line that would open a heading"
+    (check (agent-backend-org-prose "* not bold\n") " * not bold\n"))
+  (it "escapes a line that would open a drawer"
+    (check (agent-backend-org-prose ":PROPERTIES:\n") " :PROPERTIES:\n"))
+  (it "spells bold and inline code the org way"
+    (check (agent-backend-org-prose "Use **bold** and `code`.")
+           "Use *bold* and ~code~."))
+  (it "renders empty input as the empty string"
+    (check (agent-backend-org-prose "") "")))
+
+(describe "agent-backend-org-heading"
+  (it "collapses a multi-line text into one heading line"
+    (check (agent-backend-org-heading "one\ntwo\tthree") "one two three"))
+  (it "renders empty input as the empty string"
+    (check (agent-backend-org-heading nil) "")))
+
 ;; `agent-backend-start-another' shares the preference dispatch with
 ;; `agent-backend-start', but issue #85's point is that it must never
 ;; reuse the conversation it is invoked from: opencode already opens a

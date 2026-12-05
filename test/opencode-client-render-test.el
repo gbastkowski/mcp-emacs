@@ -135,8 +135,8 @@
 
 (describe "tool detail keybindings"
   (it "binds both terminal and graphical TAB events"
-    (check (lookup-key opencode-client-mode-map (kbd "TAB")) #'opencode-client-toggle-tool-details)
-    (check (lookup-key opencode-client-mode-map (kbd "<tab>")) #'opencode-client-toggle-tool-details))
+    (check (lookup-key opencode-client-mode-map (kbd "TAB")) #'opencode-client-toggle-or-fold)
+    (check (lookup-key opencode-client-mode-map (kbd "<tab>")) #'opencode-client-toggle-or-fold))
   (it "registers expansion for Evil normal and motion states when available"
     (let (bindings)
       (cl-letf (((symbol-function 'evil-define-key*)
@@ -144,6 +144,36 @@
         (opencode-client--install-tool-keys))
       (check (length bindings) 2)
       (check (caar bindings) '(normal motion)))))
+
+(with-tool-view
+  (describe "the org outline"
+    (it "opens a tool call as a level-2 heading with a details drawer"
+      (opencode-client--render)
+      (check-that (string-match-p "^\\*\\* \\[tool: shell\\]" (buffer-string)))
+      (check-that (string-match-p ":DETAILS:" (buffer-string)))
+      (check-that (string-match-p ":END:" (buffer-string))))
+    (it "opens a user text part as a level-1 heading"
+      (opencode-client--put-part backend "later" "later:user"
+                                 '((type . "text") (role . "user") (text . "Hi")))
+      (opencode-client--render)
+      (check-that (string-match-p "^\\* >>> Hi$" (buffer-string)))))
+  (describe "TAB dispatches between the tool toggle and org folding"
+    (it "toggles the tool's details on a tool call"
+      (opencode-client--render)
+      (goto-char (point-min))
+      (search-forward "two")
+      (opencode-client-toggle-or-fold)
+      (check-that (string-match-p "      eight" (buffer-string))))
+    (it "folds the outline away from a tool call"
+      (opencode-client--put-part backend "later" "later:text"
+                                 '((type . "text") (text . "Later answer")))
+      (opencode-client--render)
+      (goto-char (point-min))
+      (search-forward "Later")
+      (let (cycled)
+        (cl-letf (((symbol-function 'org-cycle) (lambda (&rest _) (setq cycled t))))
+          (opencode-client-toggle-or-fold))
+        (check cycled t)))))
 
 (test-helper-summary)
 ;;; opencode-client-render-test.el ends here

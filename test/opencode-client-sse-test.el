@@ -210,7 +210,7 @@
         (it "keeps rendering compatible with the shared conversation UI"
           (agent-backend-render backend)
           (check (buffer-substring-no-properties (point-min) (point-max))
-                 "\n>>> Hi\nHello\n  · Thinking\n  [tool: read] completed\n"))
+                 "\n* >>> Hi\nHello\n  · Thinking\n** [tool: read] completed\n"))
         (it "preserves upstream prompt and tool status highlighting"
           (check (get-text-property (point-min) 'face) 'opencode-client-prompt-face)
           (goto-char (point-min))
@@ -449,7 +449,7 @@
                  (item . ((type . "user") (payload . ((text . "queued prompt")))))))
       (check (gethash "user_message" (oref backend message-parts)) '("user_message:text"))
       (check (alist-get 'role (gethash "user_message:text" (oref backend parts))) "user")
-      (check (string-match-p ">>> queued prompt" (buffer-string)) 1)
+      (check-that (string-match-p "\\* >>> queued prompt" (buffer-string)))
       (check (seq-find (lambda (event) (eq (plist-get event :kind) 'prompt)) events) nil))))
 
 (test-helper-summary)

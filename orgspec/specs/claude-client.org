@@ -227,3 +227,25 @@ roll back file edits made by the discarded turns.
 - GIVEN the discarded turns called edit tools
 - WHEN the human rewinds past them
 - THEN those edits remain applied in the working tree
+
+* A turn is an org outline in the Claude client
+The Claude conversation buffer MUST render a human prompt as a level-1 org
+heading and a tool call as a level-2 heading, with the tool's output in a
+~:RESULT:~ drawer inside that call's subtree.  ~TAB~ MUST toggle the tool
+result at point and MUST fold the outline everywhere else.
+
+** A prompt opens the turn
+- GIVEN a prompt event
+- WHEN it is rendered
+- THEN its line is a level-1 heading carrying the prompt text
+
+** Tool output folds away
+- GIVEN a tool call and its result
+- WHEN they are rendered
+- THEN the call is a level-2 heading and the result sits in a ~:RESULT:~ drawer
+
+** TAB means folding away from a result
+- GIVEN point is not on a tool result
+- WHEN ~TAB~ runs
+- THEN the outline folds instead of a tool result toggling
+

@@ -23,7 +23,7 @@
   (it "binds ? without changing the existing input and tool expansion keys"
     (check (lookup-key opencode-client-mode-map (kbd "?")) #'opencode-client-help)
     (check (lookup-key opencode-client-mode-map (kbd "C-c C-c")) #'opencode-client-compose)
-    (check (lookup-key opencode-client-mode-map (kbd "TAB")) #'opencode-client-toggle-tool-details))
+    (check (lookup-key opencode-client-mode-map (kbd "TAB")) #'opencode-client-toggle-or-fold))
   (it "overrides backward search in Evil normal and motion states"
     (let (binding)
       (cl-letf (((symbol-function 'evil-define-key*)

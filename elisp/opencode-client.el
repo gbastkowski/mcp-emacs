@@ -52,11 +52,6 @@
 (require 'agent-question)
 (require 'agent-permission)
 
-;; Soft dependency: prose is fontified as markdown when `markdown-mode' is
-;; installed, and rendered plain when it is not.
-(require 'markdown-mode nil t)
-(declare-function gfm-view-mode "markdown-mode" ())
-
 (declare-function plz "plz"
                    (method url &rest rest))
 (declare-function evil-local-set-key "evil-core" (state key definition))
@@ -988,35 +983,11 @@ V2 carries output blocks in state.content, not the V1 output string."
 
 ;;;; Rendering
 
-(defvar opencode-client--fontify-buffer nil
-  "Scratch buffer used to fontify markdown, or nil before first use.")
-
-(defun opencode-client--fontify-markdown (text)
-  "Return TEXT with markdown text properties applied.
-Fontification happens in a scratch buffer whose properties are copied
-out, so no markdown mode is active in the conversation buffer.  When
-`markdown-mode' is absent TEXT is returned unchanged, so prose reads
-plain rather than not at all."
-  (if (or (string-empty-p text) (not (fboundp 'gfm-view-mode)))
-      text
-    (unless (buffer-live-p opencode-client--fontify-buffer)
-      (setq opencode-client--fontify-buffer
-            (get-buffer-create " *opencode-client-fontify*")))
-    (with-current-buffer opencode-client--fontify-buffer
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert text)
-        (setq-local markdown-fontify-code-blocks-natively t)
-        (delay-mode-hooks (gfm-view-mode))
-        (setq-local markdown-fontify-code-blocks-natively t)
-        (font-lock-flush)
-        (font-lock-ensure)
-        (buffer-string)))))
-
 (defun opencode-client--faced (text face)
   "Return TEXT propertized with FACE.
-Uses the `face' property: the conversation buffer is `special-mode' with
-font-lock off, where `font-lock-face' would have no effect."
+Uses the `face' property: the chrome must keep its colour whatever
+font-lock decides for the surrounding org text, and `face' outranks
+`font-lock-face' in a fontified buffer."
   (propertize text 'face face))
 
 (defun opencode-client--tool-status-face (part)
@@ -1102,10 +1073,18 @@ font-lock off, where `font-lock-face' would have no effect."
          (input (opencode-client--tool-input-text part))
          (output (opencode-client--tool-output-text part))
          (error-text (and (listp state) (opencode-client--error-text state)))
-         (duration (opencode-client--tool-duration part)))
+         (duration (opencode-client--tool-duration part))
+         (details (concat
+                   (opencode-client--tool-detail
+                    "Input" input opencode-client-tool-input-lines expanded)
+                   (opencode-client--tool-detail
+                    "Result" output opencode-client-tool-result-lines expanded)
+                   (opencode-client--tool-detail
+                    "Error" error-text opencode-client-tool-result-lines expanded
+                    'opencode-client-tool-error-face))))
     (propertize
      (concat
-      "  "
+      "** "
       (opencode-client--faced
        (format "[tool: %s]" (or (alist-get 'name part) (alist-get 'tool part) "unknown"))
        'opencode-client-tool-face)
@@ -1115,10 +1094,8 @@ font-lock off, where `font-lock-face' would have no effect."
       (when (or input (and output (not (string-empty-p output))) error-text)
         (opencode-client--faced (if expanded "  [TAB: collapse]" "  [TAB: expand]") 'shadow))
       "\n"
-      (opencode-client--tool-detail "Input" input opencode-client-tool-input-lines expanded)
-      (opencode-client--tool-detail "Result" output opencode-client-tool-result-lines expanded)
-      (opencode-client--tool-detail "Error" error-text opencode-client-tool-result-lines expanded
-                                    'opencode-client-tool-error-face))
+      (unless (string-empty-p details)
+        (concat ":DETAILS:\n" details ":END:\n")))
      'opencode-client-tool-id pid
      'help-echo "TAB: expand or collapse this tool's input and result")))
 
@@ -1132,6 +1109,16 @@ font-lock off, where `font-lock-face' would have no effect."
       (push pid opencode-client--expanded-tools))
     (goto-char (text-property-any (point-min) (point-max) 'opencode-client-tool-id pid))
     (opencode-client--render)))
+
+(defun opencode-client-toggle-or-fold ()
+  "Toggle the tool details at point, or fold the org outline.
+TAB keeps its tool-expansion meaning on a tool call; everywhere else it
+must stay org's own folding key, which is what the outline is for
+(issue #127)."
+  (interactive)
+  (if (get-text-property (point) 'opencode-client-tool-id)
+      (opencode-client-toggle-tool-details)
+    (org-cycle)))
 
 (defun opencode-client--view-anchor (position)
   "Describe POSITION by stable part identity and offset, or its numeric position."
@@ -1160,7 +1147,9 @@ font-lock off, where `font-lock-face' would have no effect."
     found))
 
 (defun opencode-client--render-part (pid)
-  "Return a rendered string for part PID, or nil to skip it."
+  "Return a rendered string for part PID, or nil to skip it.
+A user text part opens a level-1 heading; assistant prose is rendered as
+org, so its fenced code blocks fontify and fold (issue #127)."
   (when-let* ((backend (opencode-client--instance)))
     (let* ((part (gethash pid (oref backend parts)))
            (type (alist-get 'type part)))
@@ -1168,9 +1157,10 @@ font-lock off, where `font-lock-face' would have no effect."
         ("text"
          (if (equal (alist-get 'role part) "user")
              (opencode-client--faced
-              (concat "\n>>> " (or (alist-get 'text part) ""))
+              (concat "\n* >>> "
+                      (agent-backend-org-heading (or (alist-get 'text part) "")))
               'opencode-client-prompt-face)
-           (opencode-client--fontify-markdown (or (alist-get 'text part) ""))))
+           (agent-backend-org-prose (or (alist-get 'text part) ""))))
         ("reasoning"
          (opencode-client--faced
           (concat "  · " (or (alist-get 'text part) ""))
@@ -1738,7 +1728,7 @@ A form already open is left alone; no unkeyed free-form reply is sent."
 (defconst opencode-client--help
   '(("C-c C-c" "compose/send a prompt; with a prefix argument, steer")
     ("C-c C-k" "interrupt remote work, keeping the session")
-    ("TAB" "expand/collapse the tool's input and result at point")
+    ("TAB" "expand the tool at point, else fold the org outline")
     ("?" "toggle this help")
     ("C-c C-s" "send input; queue it when a turn is already running")
     ("C-c C-i" "interrupt remote work (shared backend binding)")
@@ -1812,10 +1802,10 @@ the human dismisses its help.  Reuse an existing help window."
 (defun opencode-client--install-tool-keys ()
   "Bind tool-detail expansion in both plain Emacs and optional Evil states."
   (dolist (key '("TAB" "<tab>"))
-    (define-key opencode-client-mode-map (kbd key) #'opencode-client-toggle-tool-details)
+    (define-key opencode-client-mode-map (kbd key) #'opencode-client-toggle-or-fold)
     (when (fboundp 'evil-define-key*)
       (evil-define-key* '(normal motion) opencode-client-mode-map
-                        (kbd key) #'opencode-client-toggle-tool-details))))
+                        (kbd key) #'opencode-client-toggle-or-fold))))
 
 (opencode-client--install-tool-keys)
 (opencode-client--install-help-key)
