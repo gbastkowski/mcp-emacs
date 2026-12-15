@@ -352,9 +352,8 @@ Only HTTP is supported by this transport; do not silently downgrade HTTPS."
       (when (<= 1 port 65535)
         (cons (string-remove-suffix "]" (string-remove-prefix "[" host)) port)))))
 
-(defun opencode-client--discover ()
-  "Return a healthy V2 backend from the shared service registration, or nil.
-Discovery never starts, restarts or changes the managed service."
+(defun opencode-client--registered-backend ()
+  "Read the shared service registration without contacting the server."
   (when opencode-client-discover-service
     (let ((json-object-type 'alist)
           (json-array-type 'list)
@@ -369,10 +368,16 @@ Discovery never starts, restarts or changes the managed service."
                (host-port (opencode-client--url-host-port
                            (and (listp registration) (alist-get 'url registration)))))
           (when host-port
-            (let ((backend (make-instance 'opencode-client-backend
-                                          :host (car host-port) :port (cdr host-port)
-                                          :password (alist-get 'password registration))))
-              (and (opencode-client--health backend) backend))))))))
+            (make-instance 'opencode-client-backend
+                           :host (car host-port) :port (cdr host-port)
+                           :password (alist-get 'password registration))))))))
+
+(defun opencode-client--discover ()
+  "Return a healthy V2 backend from the shared service registration, or nil.
+Discovery never starts, restarts or changes the managed service."
+  (when-let* ((backend (opencode-client--registered-backend))
+              ((opencode-client--health backend)))
+    backend))
 
 ;;;###autoload
 (defun opencode-client-connect ()

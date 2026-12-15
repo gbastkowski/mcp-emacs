@@ -477,6 +477,29 @@ not assistant prose, the transcript records tool activity only in this version; 
 full-prose transcript is a tracked follow-up (see
 [#23](https://github.com/gbastkowski/mcp-emacs/issues/23)).
 
+## Magit commit message suggestions
+
+Enable `M-x mcp-emacs-magit-message-mode` to get a suggestion when Magit opens
+an empty commit message. To enable it at startup, add:
+
+```elisp
+(require 'mcp-emacs-magit)
+(mcp-emacs-magit-message-mode 1)
+```
+
+The suggestion appears above the message without entering the buffer text.
+Run `M-x mcp-emacs-magit-accept-suggestion` to insert it, then edit and commit
+as usual. Typing your own message dismisses the suggestion. Prefilled
+messages, including amend messages and templates, are left alone.
+
+The request sends the changes being committed and excerpts from the
+repository's `AGENTS.md` and `CONTRIBUTING.md` to the selected model. It does
+not include unstaged changes from an ordinary staged commit. It follows
+`agent-backend-preference`: `auto` uses a registered OpenCode service if
+available, otherwise the Claude CLI. It does not open an agent conversation.
+If Git uses a temporary index and omits the commit patch from the message
+buffer, the mode skips the suggestion because it cannot identify that patch.
+
 ## Shared agent-backend
 
 `elisp/agent-backend.el` is the shared layer behind the two conversation
