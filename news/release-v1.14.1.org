@@ -1,0 +1,7 @@
+* Release v1.14.1
+
+## What changed
+
+- #139 Render the agent conversation buffer as an org outline
+
+_Generated on batch completion._

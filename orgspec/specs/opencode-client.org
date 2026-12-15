@@ -321,3 +321,21 @@ THEN the session keybindings are shown instead of starting backward search
 GIVEN the session help is visible
 WHEN the human presses q in its help window
 THEN only the help window is closed and the conversation remains available
+
+* A turn is an org outline in the opencode client
+The opencode conversation buffer MUST render a user text part as a level-1 org
+heading and a tool part as a level-2 heading whose input and result live in a
+~:DETAILS:~ drawer, and MUST render assistant text through the shared org
+prose renderer.  ~TAB~ MUST keep toggling tool details on a tool call and MUST
+fold the outline everywhere else.
+
+** A user part opens the turn
+- GIVEN a user text part
+- WHEN it is rendered
+- THEN its line is a level-1 heading carrying the part's text
+
+** A tool part carries a drawer
+- GIVEN a completed tool part
+- WHEN it is rendered
+- THEN its heading is level 2 and its input and result sit inside a
+  ~:DETAILS:~ drawer

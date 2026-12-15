@@ -879,7 +879,32 @@ and `control' is the fake control buffer."
               (re-search-forward "^@@ ")
               (outline-hide-subtree)
               (forward-line 1)
-              (check (outline-invisible-p (point)) t)))
+              ;; The observable contract is that the hunk body is hidden.
+              ;; `outline-invisible-p' would ask for the *outline* flag
+              ;; specifically, but the conversation buffer is an org buffer
+              ;; (issue #127) and org marks its folds with its own value.
+              (check-that (invisible-p (point)))))
+          (it "folds and unfolds the hunk from TAB, which org-cycle cannot reach"
+            (with-current-buffer conv
+              (goto-char (point-min))
+              (re-search-forward "^@@ -20")
+              (mcp-emacs--apply-diff-inline-tab)
+              (forward-line 1)
+              (check-that (invisible-p (point)))
+              (goto-char (point-min))
+              (re-search-forward "^@@ -20")
+              (mcp-emacs--apply-diff-inline-tab)
+              (forward-line 1)
+              (check (invisible-p (point)) nil)))
+          (it "hands TAB back to the client command away from a hunk header"
+            (with-current-buffer conv
+              (let ((called nil))
+                (cl-letf (((symbol-function 'claude-client-tab)
+                           (lambda () (interactive) (setq called t))))
+                  (goto-char (point-min))
+                  (re-search-forward "^+new")
+                  (mcp-emacs--apply-diff-inline-tab))
+                (check called t))))
           (with-current-buffer conv
             (mcp-emacs--apply-diff-inline-accept))
           (it "restores the conversation buffer's prior outline state"

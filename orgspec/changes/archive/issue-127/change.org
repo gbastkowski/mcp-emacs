@@ -1,0 +1,176 @@
+#+TITLE: org-mode-conversation-buffer
+#+PROPERTY: TRACKER https://github.com/gbastkowski/mcp-emacs/issues/127
+#+PROPERTY: ISSUE 127
+
+* Intent
+
+The conversation buffer is a transcript, not a document you edit.  It holds
+human prompts, the model's prose, tool calls and their results.  Today it is a
+~special-mode~ buffer whose chrome carries its own faces on the ~face~ property
+and whose prose is borrowed from markdown-mode's view mode in a scratch buffer.
+What it cannot do is what org-mode gives on the very same text for free: fold a
+long tool result away, fontify the source code inside the model's fenced
+blocks, and fold a long conversation down to its prompts.
+
+Issue #127 asks for the whole conversation in org-mode and explicitly drops the
+narrower "fontify code blocks only" option: "Change the whole conversation to
+org-mode.  Forget about the refinement."
+
+* Scope
+
+In scope:
+- The shared conversation mode derives from ~org-mode~ instead of
+  ~special-mode~.  Conversation buffers stay read-only for the human; the
+  renderer keeps writing with ~inhibit-read-only~.
+- The shared keymap keeps its ~C-c~ vocabulary and gains ~q~
+  (~quit-window~), which it used to inherit from ~special-mode-map~.
+- Model prose is rendered as org: a fenced code block becomes a
+  ~#+begin_src~ block carrying the fence's language, so it fontifies and
+  folds; a fence with no language becomes ~#+begin_example~.  Bold and inline
+  code become org emphasis.
+- Model prose cannot inject transcript structure: a line that would start a
+  heading, a drawer or an org keyword is indented by one space.
+- A turn is an org outline: a human prompt is a level-1 heading, a tool call is
+  a level-2 heading, and a tool's output sits in a foldable ~:RESULT:~ drawer
+  of its call's subtree.
+- ~TAB~ folds the outline, except on a tool result, where it keeps the
+  existing expand/collapse behaviour.
+- The Claude and opencode clients render the same structure.
+
+Out of scope:
+- Markdown-to-org conversion beyond fenced code, bold and inline code:
+  tables, links and nested lists keep their markdown spelling.
+- Editing the transcript: input stays in the minibuffer prompt.
+- Reshaping the event model, the persisted history or the session listing.
+
+* Approach
+
+- Parent mode: ~agent-backend-mode~ derives from ~org-mode~ and sets
+  ~buffer-read-only~ itself, since ~org-mode~ does not.  ~org-mode~ is
+  required, not soft-depended on: it ships with Emacs, and a transcript
+  without it is not org.
+- Shared rendering helpers in ~agent-backend.el~, because both clients need
+  them and neither may own the other's rendering: ~agent-backend-org-prose~
+  (fences to src blocks, emphasis, structural escaping) and
+  ~agent-backend-org-heading~ (a one-line heading from arbitrary text).
+  They are pure functions of a string, so the tests can pin them without a
+  live conversation.
+- The clients change at the point where they already turn an event into a
+  string: ~claude-client--render-event~ and
+  ~opencode-client--render-part~/~--render-tool~.  Nothing below them changes,
+  so the event model, streaming and anchor restoration stay untouched.
+- ~TAB~ becomes a dispatcher per client: on a tool result it toggles the
+  existing expansion, anywhere else it calls ~org-cycle~.  Without it, org's
+  own folding would be shadowed by the tool toggle, which is exactly the
+  feature the issue asks for.
+- Faces stay on the ~face~ property.  ~font-lock~ now runs in the buffer, and
+  the ~face~ property outranks ~font-lock-face~, so the chrome keeps its
+  colour while org fontifies prose and src blocks beneath it.
+
+* Tasks
+- [X] Derive ~agent-backend-mode~ from ~org-mode~, keep it read-only, bind ~q~
+- [X] Add ~agent-backend-org-prose~ and ~agent-backend-org-heading~ with tests
+- [X] Render Claude prompts, tool use and tool results as org outline
+- [X] Render opencode prompts and tool calls as the same outline
+- [X] Dispatch ~TAB~ to org folding and to the tool toggle
+- [X] Update the pinned mode and prose tests, add outline rendering tests
+
+* Delta
+
+** A shared conversation mode holds the instance and common keys     :MODIFIED:
+:PROPERTIES:
+:AREA: agent-backend
+:END:
+agent-backend-mode MUST derive from ~org-mode~, MUST hold the backend
+instance in a buffer-local variable, MUST leave the conversation buffer
+read-only for the human, and MUST bind the common actions (input, interrupt,
+quit, resume) in a shared keymap that derived backend modes extend, together
+with ~q~ for ~quit-window~.  There MUST NOT be a separate note key: the input
+key takes what the human has to say whether or not a turn is running.
+
+*** The instance is visible to subscribers
+- GIVEN a buffer in a derived backend mode
+- WHEN a subscriber reads the buffer-local instance
+- THEN it is the backend object of that conversation
+
+*** The common keys are bound
+- GIVEN a derived backend mode
+- WHEN the shared keymap is inspected
+- THEN input, interrupt, quit, resume and ~q~ are bound, and no note key is
+
+*** The buffer is an org buffer
+- GIVEN a buffer in a derived backend mode
+- WHEN its major mode is inspected
+- THEN it derives from ~org-mode~ and the buffer is read-only
+
+** Model prose renders as org                                        :ADDED:
+:PROPERTIES:
+:AREA: agent-backend
+:END:
+Text the model produces MUST be rendered as valid org before it enters the
+conversation buffer.  A fenced code block MUST become a ~#+begin_src~ block
+whose language is the fence's info string, and a fence without an info string
+MUST become ~#+begin_example~.  Bold and inline code MUST become org emphasis.
+No rendered prose line may open a heading, a drawer or an org keyword, and the
+escaping MUST leave fenced code content byte-identical.
+
+*** A bash fence becomes a source block
+- GIVEN prose containing a fence opened with ~bash~
+- WHEN it is rendered
+- THEN the fence becomes ~#+begin_src bash~ and its closing fence
+  ~#+end_src~, and the code lines are unchanged
+
+*** An unlabelled fence becomes an example block
+- GIVEN prose whose fence has no info string
+- WHEN it is rendered
+- THEN it becomes ~#+begin_example~/~#+end_example~
+
+*** Prose cannot open a heading
+- GIVEN prose with a line that starts with a star and a space
+- WHEN it is rendered
+- THEN that line is indented by one space and opens no heading
+
+** A turn is an org outline in the Claude client                      :ADDED:
+:PROPERTIES:
+:AREA: claude-client
+:END:
+The Claude conversation buffer MUST render a human prompt as a level-1 org
+heading and a tool call as a level-2 heading, with the tool's output in a
+~:RESULT:~ drawer inside that call's subtree.  ~TAB~ MUST toggle the tool
+result at point and MUST fold the outline everywhere else.
+
+*** A prompt opens the turn
+- GIVEN a prompt event
+- WHEN it is rendered
+- THEN its line is a level-1 heading carrying the prompt text
+
+*** Tool output folds away
+- GIVEN a tool call and its result
+- WHEN they are rendered
+- THEN the call is a level-2 heading and the result sits in a ~:RESULT:~ drawer
+
+*** TAB means folding away from a result
+- GIVEN point is not on a tool result
+- WHEN ~TAB~ runs
+- THEN the outline folds instead of a tool result toggling
+
+** A turn is an org outline in the opencode client                    :ADDED:
+:PROPERTIES:
+:AREA: opencode-client
+:END:
+The opencode conversation buffer MUST render a user text part as a level-1 org
+heading and a tool part as a level-2 heading whose input and result live in a
+~:DETAILS:~ drawer, and MUST render assistant text through the shared org
+prose renderer.  ~TAB~ MUST keep toggling tool details on a tool call and MUST
+fold the outline everywhere else.
+
+*** A user part opens the turn
+- GIVEN a user text part
+- WHEN it is rendered
+- THEN its line is a level-1 heading carrying the part's text
+
+*** A tool part carries a drawer
+- GIVEN a completed tool part
+- WHEN it is rendered
+- THEN its heading is level 2 and its input and result sit inside a
+  ~:DETAILS:~ drawer

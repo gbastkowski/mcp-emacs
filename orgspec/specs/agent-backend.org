@@ -47,23 +47,27 @@ WHEN an event with an unknown :kind is published
 THEN the subscriber runs without error
 
 * A shared conversation mode holds the instance and common keys
-
-agent-backend-mode MUST derive from special-mode, MUST hold the backend
-instance in a buffer-local variable, and MUST bind the common actions
-(input, interrupt, quit, resume) in a shared keymap that derived
-backend modes extend.  There MUST NOT be a separate note key: the input
+agent-backend-mode MUST derive from ~org-mode~, MUST hold the backend
+instance in a buffer-local variable, MUST leave the conversation buffer
+read-only for the human, and MUST bind the common actions (input, interrupt,
+quit, resume) in a shared keymap that derived backend modes extend, together
+with ~q~ for ~quit-window~.  There MUST NOT be a separate note key: the input
 key takes what the human has to say whether or not a turn is running.
 
 ** The instance is visible to subscribers
-GIVEN a buffer in a derived backend mode
-WHEN a subscriber reads the buffer-local instance
-THEN it is the backend object of that conversation
+- GIVEN a buffer in a derived backend mode
+- WHEN a subscriber reads the buffer-local instance
+- THEN it is the backend object of that conversation
 
 ** The common keys are bound
-GIVEN a derived backend mode
-WHEN the shared keymap is inspected
-THEN input, interrupt, quit, and resume are bound, and no note key is
-bound
+- GIVEN a derived backend mode
+- WHEN the shared keymap is inspected
+- THEN input, interrupt, quit, resume and ~q~ are bound, and no note key is
+
+** The buffer is an org buffer
+- GIVEN a buffer in a derived backend mode
+- WHEN its major mode is inspected
+- THEN it derives from ~org-mode~ and the buffer is read-only
 
 * Session overview buffer
 
@@ -366,3 +370,28 @@ option.
 ** The menu clears exactly once
 - WHEN an answer (option or free-form) is chosen
 - THEN the menu closes and a second answer to the same question does nothing
+
+* Model prose renders as org
+Text the model produces MUST be rendered as valid org before it enters the
+conversation buffer.  A fenced code block MUST become a ~#+begin_src~ block
+whose language is the fence's info string, and a fence without an info string
+MUST become ~#+begin_example~.  Bold and inline code MUST become org emphasis.
+No rendered prose line may open a heading, a drawer or an org keyword, and the
+escaping MUST leave fenced code content byte-identical.
+
+** A bash fence becomes a source block
+- GIVEN prose containing a fence opened with ~bash~
+- WHEN it is rendered
+- THEN the fence becomes ~#+begin_src bash~ and its closing fence
+  ~#+end_src~, and the code lines are unchanged
+
+** An unlabelled fence becomes an example block
+- GIVEN prose whose fence has no info string
+- WHEN it is rendered
+- THEN it becomes ~#+begin_example~/~#+end_example~
+
+** Prose cannot open a heading
+- GIVEN prose with a line that starts with a star and a space
+- WHEN it is rendered
+- THEN that line is indented by one space and opens no heading
+
