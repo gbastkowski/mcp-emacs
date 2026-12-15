@@ -1,0 +1,6 @@
+* Release v1.14.4
+
+- Enable ~mcp-emacs-magit-message-mode~ to get an asynchronous commit
+  message suggestion in Magit. It uses the patch being committed and
+  the repository's conventions. Run ~mcp-emacs-magit-accept-suggestion~
+  to insert the draft, or type your own message as usual. (#143)
