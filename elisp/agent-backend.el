@@ -843,6 +843,61 @@ none to take it from."
 
 ;;;; Turn-state mode-line indicator (issue #76)
 
+(defcustom agent-backend-animate-mode-line t
+  "Show an animated spinner beside the mode-line state while working.
+The animation indicates activity, not progress or incoming output.
+Idle and disconnected conversations do not animate."
+  :type 'boolean
+  :group 'agent-backend)
+
+(defconst agent-backend--spinner-frames
+  ["⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏"]
+  "Frames of the working-state mode-line spinner.")
+
+(defvar-local agent-backend--spinner-frame 0
+  "Current frame index of this conversation's mode-line spinner.")
+
+(defvar-local agent-backend--spinner-timer nil
+  "Animation timer for this conversation, or nil when not working.")
+
+(defun agent-backend--stop-spinner ()
+  "Cancel this conversation's animation timer and reset its frame."
+  (when (timerp agent-backend--spinner-timer)
+    (cancel-timer agent-backend--spinner-timer))
+  (setq agent-backend--spinner-timer nil
+        agent-backend--spinner-frame 0))
+
+(defun agent-backend--spinner-tick (buffer)
+  "Advance BUFFER's activity spinner without changing conversation text."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (if (and agent-backend-animate-mode-line
+               agent-backend--instance
+               (eq (agent-backend-turn-state agent-backend--instance) 'working))
+          (setq agent-backend--spinner-frame
+                (mod (1+ agent-backend--spinner-frame)
+                     (length agent-backend--spinner-frames)))
+        (agent-backend--stop-spinner))
+      (force-mode-line-update t))))
+
+(defun agent-backend--sync-spinner (buffer _event)
+  "Start or stop BUFFER's spinner according to its observed execution state.
+_EVENT is the published backend event; output alone never implies work."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (derived-mode-p 'agent-backend-mode)
+        (if (and agent-backend-animate-mode-line
+                 agent-backend--instance
+                 (eq (agent-backend-turn-state agent-backend--instance) 'working))
+            (unless (timerp agent-backend--spinner-timer)
+              (add-hook 'kill-buffer-hook #'agent-backend--stop-spinner nil t)
+              (add-hook 'change-major-mode-hook #'agent-backend--stop-spinner nil t)
+              (setq agent-backend--spinner-timer
+                    (run-at-time 0.15 0.15 #'agent-backend--spinner-tick buffer)))
+          (agent-backend--stop-spinner))))))
+
+(add-hook 'agent-backend-event-functions #'agent-backend--sync-spinner)
+
 (defun agent-backend--format-elapsed (seconds)
   "Format SECONDS as M:SS for the turn-state mode-line indicator.
 A turn that has run eight minutes reads differently from one that has
@@ -852,18 +907,31 @@ run eight seconds, so the elapsed time earns two digits for the seconds."
 
 (defun agent-backend--turn-mode-line (backend)
   "Return the mode-line turn-state indicator for BACKEND's conversation.
-\"working M:SS\" while a turn is in flight, \"idle\" when BACKEND's
+An activity spinner and \"working M:SS\" while a turn is in flight,
+\"idle\" when BACKEND's
 process is alive but no turn is running, and \"finished\" otherwise.  A
 nil BACKEND -- no instance in the buffer -- reads `finished', so a
 conversation buffer with nothing driving it never over-claims."
   (if (null backend)
       "finished"
     (pcase (agent-backend-turn-state backend)
-      ('working (format "working %s"
-                        (agent-backend--format-elapsed
-                         (or (agent-backend-turn-elapsed backend) 0))))
+      ('working (concat
+                 (when agent-backend-animate-mode-line
+                   (concat (aref agent-backend--spinner-frames
+                                 agent-backend--spinner-frame) " "))
+                 (format "working %s"
+                         (agent-backend--format-elapsed
+                          (or (agent-backend-turn-elapsed backend) 0)))))
       ('idle "idle")
       ('finished "finished"))))
+
+(defun agent-backend--install-turn-mode-line ()
+  "Place this conversation's state before any right-aligned mode-line layout.
+Doom and other full-width layouts can clip indicators appended after them.
+Remove an existing state slot first so live upgrades do not duplicate it."
+  (let ((slot '(:eval (agent-backend--turn-mode-line agent-backend--instance))))
+    (setq-local mode-line-format
+                (cons slot (remove slot mode-line-format)))))
 
 ;;;; Major mode
 
@@ -936,13 +1004,8 @@ mid-turn was a distinction to make rather than a choice worth having
   "Major mode for a conversation buffer driven by an `agent-backend'.
 The backend instance lives in the buffer-local `agent-backend--instance'."
   (setq-local truncate-lines nil)
-  ;; The standing turn-state indicator (issue #76): one `:eval' slot whose
-  ;; form reads this buffer's own instance, so every conversation buffer
-  ;; reports working / idle / finished, with the elapsed time while working.
-  (setq-local mode-line-format
-              (append mode-line-format
-                      (list '(:eval (agent-backend--turn-mode-line
-                                     agent-backend--instance))))))
+  ;; Keep the state before full-width layouts such as doom-modeline.
+  (agent-backend--install-turn-mode-line))
 
 ;; The client functions are loaded on demand; declare them so the
 ;; shared core still byte-compiles standalone (the clients require

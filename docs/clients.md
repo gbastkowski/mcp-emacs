@@ -60,6 +60,13 @@ report `working` / `idle` / `finished` from execution state. For OpenCode,
 The eat runner has no turn events and reports `live` / `dead` only. Working/idle
 is never inferred from output activity.
 
+While a turn is working, the conversation's mode line shows an animated
+spinner beside the state and elapsed time, including while waiting for a
+streaming tool result. It indicates activity, not completion percentage.
+The timer stops when the turn ends, the session disconnects, or the buffer is
+killed. Set `agent-backend-animate-mode-line` to nil to disable the animation.
+This indicator is shared by the native Claude and OpenCode clients.
+
 Rows update themselves off `agent-backend-event-functions`. The subscriber
 swallows its own errors, so a rendering failure cannot propagate back into the
 session that published the event.

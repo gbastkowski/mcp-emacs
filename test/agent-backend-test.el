@@ -373,12 +373,84 @@
             ((symbol-function 'agent-backend-turn-elapsed) (lambda (_b) 42)))
     (it "shows working with the elapsed time"
       (check (agent-backend--turn-mode-line (make-instance 'agent-backend))
-             "working 0:42")))
+              "⠋ working 0:42")))
   (cl-letf (((symbol-function 'agent-backend-turn-state) (lambda (_b) 'working))
             ((symbol-function 'agent-backend-turn-elapsed) (lambda (_b) (* 8 60))))
     (it "renders eight minutes of elapsed time differently from eight seconds"
       (check (agent-backend--turn-mode-line (make-instance 'agent-backend))
-             "working 8:00"))))
+              "⠋ working 8:00"))))
+
+(describe "working-state mode-line animation"
+  (let ((state 'working)
+        (agent-backend-animate-mode-line t))
+    (cl-letf (((symbol-function 'agent-backend-turn-state) (lambda (_b) state))
+              ((symbol-function 'agent-backend-turn-elapsed) (lambda (_b) 42)))
+      (with-temp-buffer
+        (agent-backend-mode)
+        (setq-local agent-backend--instance (make-instance 'agent-backend))
+        (let ((inhibit-read-only t))
+          (insert "Conversation stays unchanged"))
+        (it "starts one timer even when multiple output events arrive"
+          (agent-backend--publish (current-buffer) '(:kind working))
+          (let ((timer agent-backend--spinner-timer))
+            (check-that (timerp timer))
+            (agent-backend--publish (current-buffer) '(:kind text :text "output"))
+            (check agent-backend--spinner-timer timer)))
+        (it "advances without incoming output or modifying the transcript"
+          (let ((before (buffer-string))
+                (modified (buffer-modified-p)))
+            (agent-backend--spinner-tick (current-buffer))
+            (check (agent-backend--turn-mode-line agent-backend--instance)
+                   "⠙ working 0:42")
+            (check (buffer-string) before)
+            (check (buffer-modified-p) modified)))
+        (it "wraps the animation back to the first frame"
+          (setq agent-backend--spinner-frame (1- (length agent-backend--spinner-frames)))
+          (agent-backend--spinner-tick (current-buffer))
+          (check agent-backend--spinner-frame 0))
+        (it "stops and resets immediately when execution becomes idle"
+          (let ((timer agent-backend--spinner-timer))
+            (setq state 'idle)
+            (agent-backend--publish (current-buffer) '(:kind finished))
+            (check agent-backend--spinner-timer nil)
+            (check (memq timer timer-list) nil)
+            (check agent-backend--spinner-frame 0)
+            (check (agent-backend--turn-mode-line agent-backend--instance) "idle")))
+        (it "does not infer working state from tool output"
+          (agent-backend--publish (current-buffer) '(:kind tool-use :name "shell"))
+          (check agent-backend--spinner-timer nil))
+        (it "stops on the next tick if execution ends without an event"
+          (setq state 'working)
+          (agent-backend--sync-spinner (current-buffer) nil)
+          (setq state 'finished)
+          (agent-backend--spinner-tick (current-buffer))
+          (check agent-backend--spinner-timer nil)
+          (check (agent-backend--turn-mode-line agent-backend--instance) "finished"))
+        (it "can be disabled without losing the state or elapsed time"
+          (setq state 'working)
+          (agent-backend--sync-spinner (current-buffer) nil)
+          (let ((agent-backend-animate-mode-line nil))
+            (agent-backend--spinner-tick (current-buffer))
+            (check agent-backend--spinner-timer nil)
+            (check (agent-backend--turn-mode-line agent-backend--instance)
+                   "working 0:42")))
+        (it "cancels its timer before the buffer changes major mode"
+          (agent-backend--sync-spinner (current-buffer) nil)
+          (let ((timer agent-backend--spinner-timer))
+            (fundamental-mode)
+            (check (memq timer timer-list) nil))))
+      (it "cancels its timer when the conversation buffer is killed"
+        (let ((buffer (generate-new-buffer " *agent-spinner-lifetime*"))
+              timer)
+          (unwind-protect
+              (with-current-buffer buffer
+                (agent-backend-mode)
+                (setq-local agent-backend--instance (make-instance 'agent-backend))
+                (agent-backend--sync-spinner (current-buffer) nil)
+                (setq timer agent-backend--spinner-timer)
+                (check-that (timerp timer)))
+            (kill-buffer buffer))
+          (check (memq timer timer-list) nil))))))
 
 ;; The indicator is installed in the mode, not per backend: every buffer
 ;; derived from `agent-backend-mode' carries the same `:eval' slot.
@@ -388,11 +460,24 @@
         (with-current-buffer buf
           (agent-backend-mode)
           (let ((element (assq :eval mode-line-format)))
-            (it "appends a (:eval ...) slot reading the buffer's own turn state"
+            (it "prepends a (:eval ...) slot reading the buffer's own turn state"
               (check-that element))
             (it "renders finished for a buffer with no instance"
               (check (eval (cadr element)) "finished"))))
       (kill-buffer buf))))
+
+(describe "turn indicator placement with full-width mode lines"
+  (with-temp-buffer
+    (let* ((layout '(:eval (doom-modeline-format--main)))
+           (slot '(:eval (agent-backend--turn-mode-line agent-backend--instance)))
+           (mode-line-format (list '%e layout slot)))
+      (it "moves an existing trailing state before Doom's full-width layout"
+        (agent-backend--install-turn-mode-line)
+        (check (car mode-line-format) slot)
+        (check (cdr mode-line-format) (list '%e layout)))
+      (it "does not accumulate state indicators when reinstalled"
+        (agent-backend--install-turn-mode-line)
+        (check (cl-count slot mode-line-format :test #'equal) 1)))))
 ;;;;; Background agents (issue #74)
 
 (defvar agent-backend-test--events nil

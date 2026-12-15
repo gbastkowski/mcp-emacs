@@ -2247,7 +2247,7 @@ ROOT-FN supplies the project root; ON-DELETE, when given, replaces
               (setq claude-client--turn-started (- (float-time) 8)
                     claude-client--turn-active t)
               (it "renders working with the elapsed time while a turn runs"
-                (check (eval (cadr element)) "working 0:08")))))
+                (check (eval (cadr element)) "⠋ working 0:08")))))
       (kill-buffer buf))))
 
 ;;;; The effective permission allowlist (issue #73)
