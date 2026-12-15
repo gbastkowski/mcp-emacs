@@ -1,0 +1,12 @@
+* Release v1.14.2
+
+- Claude and OpenCode queue follow-up prompts in the same conversation.
+  Each prompt has a status heading, and its reply stays under that heading
+  even when newer prompts are already queued. (#138)
+- Tool calls start folded in Org conversations. Press ~TAB~ on a Tools
+  heading to inspect the calls; the response stays visible. (#141)
+- ~opencode-client-compose~ opens a prompt window for an existing
+  conversation and includes the active selection, even when minibuffer
+  prompts are enabled. (#140)
+- The conversation mode line shows an activity spinner and elapsed time
+  during a running turn.
