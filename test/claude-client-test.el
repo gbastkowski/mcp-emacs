@@ -445,10 +445,10 @@ records."
 (describe "rendering a tool-use event"
   (let ((s (claude-client--render-event
             '(:kind tool-use :name "apply_diff" :input ((path . "/tmp/x"))))))
-    (it "opens a level-2 org heading"
-      (check (substring-no-properties s 0 3) "** "))
+     (it "opens a level-3 org heading"
+       (check (substring-no-properties s 0 4) "*** "))
     (it "faces the tool name"
-      (check (claude-test--face-at s 3) 'claude-client-tool-face))
+       (check (claude-test--face-at s 4) 'claude-client-tool-face))
     (it "shows the tool's input beside the call"
       (check-that (string-match-p "/tmp/x" (substring-no-properties s))))
     (it "faces the input apart from the name"
@@ -467,7 +467,7 @@ records."
 
   (let ((s (claude-client--render-event '(:kind tool-use :name "bare"))))
     (it "renders a call with no input as just the tool name"
-      (check (substring-no-properties s) "** [tool: bare]"))))
+       (check (substring-no-properties s) "*** [tool: bare]"))))
 
 ;; A note not yet delivered is marked, and the marker is faced apart from
 ;; the note itself.
@@ -773,13 +773,21 @@ records."
     (unwind-protect
         (with-current-buffer buf
           (setq claude-client--events
-                (list '(:kind tool-use :name "Bash")
-                      '(:kind tool-result :text "one\ntwo")))
+                 (list '(:kind prompt :text "Run a command")
+                       '(:kind tool-use :name "Bash")
+                       '(:kind tool-result :text "one\ntwo")
+                       '(:kind text :text "Final answer")))
           (claude-client--render)
           (it "puts a tool result in a foldable drawer"
             (check-that (with-current-buffer buf
-                          (string-match-p "\\`\\*\\* \\[tool: Bash\\]\n:RESULT:\n"
-                                          (buffer-string))))))
+                           (string-match-p "^\\*\\* Tools\n\\*\\*\\* \\[tool: Bash\\]\n:RESULT:\n"
+                                           (buffer-string)))))
+           (it "folds the tools without folding the response"
+             (goto-char (point-min))
+             (search-forward "[tool: Bash]")
+             (check-that (invisible-p (1- (point))))
+             (search-forward "** Response\nFinal answer")
+             (check (invisible-p (1- (point))) nil)))
       (kill-buffer buf))))
 
 (describe "claude-client--render-event on an unknown kind"
@@ -2080,13 +2088,31 @@ ROOT-FN supplies the project root; ON-DELETE, when given, replaces
         (with-current-buffer buf
           (cl-letf (((symbol-function 'process-live-p) (lambda (_p) t))
                     ((symbol-function 'process-send-string)
-                     (lambda (_p s) (setq sent s))))
-            (setq claude-client--process 'fake)
-            (claude-test--with-running-turn (claude-client-input "and also this"))
-            (it "writes nothing to the running turn"
-              (check sent nil))
-            (it "queues it to be carried into the next turn"
-              (check claude-client--pending-notes '("and also this")))
+                      (lambda (_p s) (push s sent))))
+             (setq claude-client--process 'fake)
+             (claude-client-input "first prompt")
+             (agent-backend-input agent-backend--instance "and also this")
+             (claude-client-input "and then this")
+             (it "writes nothing to the running turn"
+               (check (length sent) 1))
+             (it "displays each queued prompt immediately"
+               (check-that (string-match-p "and also this :queued:" (buffer-string)))
+               (check-that (string-match-p "and then this :queued:" (buffer-string))))
+             (it "places the first reply above the queued prompts and starts them in order"
+               (goto-char (point-min))
+               (search-forward "and then")
+               (claude-client--push-event buf '(:kind text :text "first reply"))
+               (claude-client--handle-message buf '((type . "result") (subtype . "success")))
+               (check (buffer-substring-no-properties (- (point) 8) (point)) "and then")
+               (check-that (string-match-p
+                            "first prompt :done:[[:ascii:]]*first reply[[:ascii:]─]*and also this :running:"
+                            (buffer-string)))
+               (check-that (string-match-p "and also this" (car sent))))
+             (it "records a failed turn and moves on to the next prompt"
+               (claude-client--handle-message
+                buf '((type . "result") (subtype . "error_during_execution")))
+               (check-that (string-match-p "and also this :failed:" (buffer-string)))
+               (check-that (string-match-p "and then this :running:" (buffer-string))))
             (it "never interrupts, so the turn's work survives"
               (check (memq 'interrupted (claude-test--kinds buf)) nil))))
       (kill-buffer buf)))

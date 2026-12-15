@@ -34,7 +34,7 @@
                                   (buffer-string)))
       (check (string-match-p "more lines" (buffer-string)) nil)
       (check-that (string-match-p "TAB: expand" (buffer-string)))
-      (check (length (split-string (string-trim-right (buffer-string)) "\n")) 3))
+       (check (length (split-string (string-trim-right (buffer-string)) "\n")) 4))
     (it "shows an observed completed duration"
       (check-that (string-match-p "1.5s" (buffer-string))))
     (it "retains the complete result in the model"
@@ -99,7 +99,7 @@
     (it "collapses again without losing its place"
       (opencode-client-toggle-tool-details)
       (check (string-match-p "      eight" (buffer-string)) nil)
-      (check (point) (point-min)))
+       (check (point) (opencode-client--part-position "m:call")))
     (it "does not share expansion state with another conversation"
       (push "m:call" opencode-client--expanded-tools)
       (with-temp-buffer
@@ -181,9 +181,9 @@
 
 (with-tool-view
   (describe "the org outline"
-    (it "opens a tool call as a level-2 heading with a details drawer"
+     (it "opens a tool call as a level-3 heading with a details drawer"
       (opencode-client--render)
-      (check-that (string-match-p "^\\*\\* \\[tool: shell\\]" (buffer-string)))
+       (check-that (string-match-p "^\\*\\* Tools\n\\*\\*\\* \\[tool: shell\\]" (buffer-string)))
       (let ((opencode-client--expanded-tools '("m:call")))
         (opencode-client--render)
         (check-that (string-match-p ":DETAILS:" (buffer-string)))
@@ -203,7 +203,19 @@
       (search-forward "two")
       (opencode-client-toggle-or-fold)
       (check-that (string-match-p "      eight" (buffer-string))))
-    (it "folds the outline away from a tool call"
+     (it "folds tools by default, keeps the response visible, and preserves an opened group"
+       (opencode-client--put-part backend "m" "m:answer"
+                                  '((type . "text") (text . "Final answer")))
+       (opencode-client--render)
+       (goto-char (opencode-client--part-position "m:call"))
+       (check-that (invisible-p (point)))
+       (goto-char (opencode-client--part-position "m:answer"))
+       (check (invisible-p (point)) nil)
+       (goto-char (point-min))
+       (opencode-client-toggle-or-fold)
+       (opencode-client--render)
+       (check (invisible-p (opencode-client--part-position "m:call")) nil))
+     (it "folds the outline away from a tool call"
       (opencode-client--put-part backend "later" "later:text"
                                  '((type . "text") (text . "Later answer")))
       (opencode-client--render)

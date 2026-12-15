@@ -79,7 +79,18 @@
       (describe "V2 input and approvals"
         (it "sends ordinary input as top-level text with queue delivery"
           (agent-backend-send backend "hello")
-          (check (caddar calls) '((text . "hello") (delivery . "queue"))))
+          (agent-backend-send backend "next")
+          (let ((id (alist-get 'id (caddar calls))))
+            (check-that (string-prefix-p "msg_" id))
+            (check (alist-get 'text (caddar calls)) "hello")
+            (check (alist-get 'delivery (caddar calls)) "queue")
+            (check (length calls) 1)
+            (check-that (string-match-p "hello :queued:" (buffer-string)))
+            (check-that (string-match-p "next :queued:" (buffer-string)))
+            (funcall (nth 4 (car calls))
+                     `((data . ((id . ,id) (type . "user")
+                                (payload . ((text . "hello"))))))))
+          (check (alist-get 'text (caddar calls)) "next"))
         (it "steers only when explicitly requested"
           (agent-backend-add-note backend "  new direction  ")
           (check (caddar calls) '((text . "new direction") (delivery . "steer"))))
@@ -210,7 +221,7 @@
         (it "keeps rendering compatible with the shared conversation UI"
           (agent-backend-render backend)
           (check (buffer-substring-no-properties (point-min) (point-max))
-                 "\n* >>> Hi\nHello\n  · Thinking\n** [tool: read] completed\n"))
+                 "\n* >>> Hi\n** Response\nHello\n  · Thinking\n** Tools\n*** [tool: read] completed\n"))
         (it "preserves upstream prompt and tool status highlighting"
           (check (get-text-property (point-min) 'face) 'opencode-client-prompt-face)
           (goto-char (point-min))
@@ -443,14 +454,30 @@
           (opencode-client-open)
           (check created t)
           (check composition t))))
-    (it "shows queued prompts with the same part identity used by history"
-      (v2-emit buffer "session.inbox.enqueued"
-               '((inboxID . "user_message")
-                 (item . ((type . "user") (payload . ((text . "queued prompt")))))))
-      (check (gethash "user_message" (oref backend message-parts)) '("user_message:text"))
-      (check (alist-get 'role (gethash "user_message:text" (oref backend parts))) "user")
-      (check-that (string-match-p "\\* >>> queued prompt" (buffer-string)))
-      (check (seq-find (lambda (event) (eq (plist-get event :kind) 'prompt)) events) nil))))
+     (it "keeps a queued prompt below the earlier reply until the prompt is delivered"
+       (v2-emit buffer "session.inbox.enqueued"
+                '((inboxID . "first")
+                  (item . ((type . "user") (payload . ((text . "first prompt")))))))
+       (v2-emit buffer "session.inbox.delivered" '((inboxID . "first")))
+       (v2-emit buffer "session.execution.started" nil)
+       (v2-emit buffer "session.inbox.enqueued"
+                '((inboxID . "user_message")
+                  (item . ((type . "user") (payload . ((text . "queued prompt")))))))
+       (v2-emit buffer "session.text.ended"
+                '((assistantMessageID . "answer") (ordinal . 0) (text . "First reply")))
+       (check-that (string-match-p "First reply\n\n\\* >>> queued prompt :queued:"
+                                    (buffer-string)))
+       (v2-emit buffer "session.execution.succeeded" nil)
+       (check-that (string-match-p "first prompt :done:" (buffer-string)))
+       (goto-char (opencode-client--part-position "user_message:text"))
+       (v2-emit buffer "session.inbox.delivered" '((inboxID . "user_message")))
+       (check (gethash "user_message" (oref backend message-parts)) '("user_message:text"))
+       (check (alist-get 'role (gethash "user_message:text" (oref backend parts))) "user")
+       (check (point) (opencode-client--part-position "user_message:text"))
+       (check-that (string-match-p "queued prompt :running:" (buffer-string)))
+       (v2-emit buffer "session.execution.interrupted" nil)
+       (check-that (string-match-p "queued prompt :cancelled:" (buffer-string)))
+       (check (seq-find (lambda (event) (eq (plist-get event :kind) 'prompt)) events) nil))))
 
 (test-helper-summary)
 ;;; opencode-client-sse-test.el ends here

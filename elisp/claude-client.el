@@ -266,6 +266,12 @@ Oldest first.  A note is logged the moment it is written -- it is part
 of the shared record immediately -- but it is only handed to the model
 when the current turn ends.  See `claude-client-add-note'.")
 
+(defvar-local claude-client--queued-prompts nil
+  "Prompt entries waiting to be sent, in submission order.")
+
+(defvar-local claude-client--active-prompt nil
+  "Prompt entry for the current turn, if the turn came from a prompt.")
+
 (defvar-local claude-client--interrupted nil
   "Non-nil when the turn now ending was abandoned on purpose.
 Set when an interrupt is sent, cleared when the next turn starts.  The
@@ -678,18 +684,23 @@ subscribers on either name see every event."
                                    (lambda (c) (or (alist-get 'text c) ""))
                                    content "\n"))))))))
      ((equal type "result")
-      (claude-client--push-event
-       buffer (list :kind 'finished
-                    :subtype (alist-get 'subtype msg)
-                    :denials (alist-get 'permission_denials msg)))
-      ;; Turn over: anything the human wrote while it ran is surfaced now.
-      ;; Drained after `finished' so the log reads in the order things
-      ;; actually happened.
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
+          (let ((subtype (alist-get 'subtype msg)))
+            (claude-client--settle-prompt
+             (cond (claude-client--interrupted 'cancelled)
+                   ((or (alist-get 'is_error msg)
+                        (and subtype (string-prefix-p "error" subtype))) 'failed)
+                   (t 'done)))
+            (claude-client--push-event
+             buffer (list :kind 'finished :subtype subtype
+                          :denials (alist-get 'permission_denials msg))))
           (setq claude-client--turn-active nil
-                claude-client--turn-started nil)))
-      (claude-client--drain-notes buffer))
+                claude-client--turn-started nil)
+          (if (and claude-client--queued-prompts
+                   (process-live-p claude-client--process))
+              (claude-client--begin-prompt (pop claude-client--queued-prompts))
+            (claude-client--drain-notes buffer)))))
      (t nil))))
 
 ;;;; Notes from the human (issue #39, `NoteAdded')
@@ -771,10 +782,7 @@ Returns the drained notes, oldest first, and clears the queue."
             (claude-client--send-turn
              claude-client--process
              (concat
-              (when claude-client--interrupted
-                (concat "Your previous turn was interrupted before it "
-                        "finished, on purpose. Do not resume it; re-plan "
-                        "around the note below.\n\n"))
+              (claude-client--interrupt-context)
               "Notes from the human:\n"
               (mapconcat (lambda (n) (concat "- " n)) notes "\n")))
             (setq claude-client--interrupted nil)))
@@ -827,7 +835,9 @@ Returns the drained notes, oldest first, and clears the queue."
           ;; would wedge the buffer against ever starting another.
           (setq claude-client--process nil
                 claude-client--turn-active nil
-                claude-client--turn-started nil))
+                claude-client--turn-started nil)
+          (claude-client--settle-prompt (if claude-client--interrupted
+                                            'cancelled 'failed)))
         ;; A turn cut short by the process dying has to say so in the log.
         ;; The render model is the event list, so clearing the flag alone
         ;; leaves the transcript ending on whatever the model was doing --
@@ -836,7 +846,9 @@ Returns the drained notes, oldest first, and clears the queue."
         ;; subscribers and the mode line see the settled state.
         (when mid-turn
           (claude-client--push-event
-           buffer (list :kind 'died :reason reason :status status)))))))
+           buffer (list :kind 'died :reason reason :status status)))
+        (with-current-buffer buffer
+          (claude-client--cancel-queued-prompts))))))
 
 ;;;; Faces
 ;;
@@ -964,7 +976,7 @@ without re-deriving positions."
   "Return a display string for EVENT, or nil to skip it.
 Structural chrome carries its own face; the model's prose is rendered as
 org by `agent-backend-org-prose'.  A prompt opens a level-1 heading, a
-tool call a level-2 heading, and its output a `:RESULT:' drawer, so the
+tool call a level-3 heading, and its output a `:RESULT:' drawer, so the
 conversation is an org outline the human can fold (issue #127).
 
 INDEX is EVENT's position in `claude-client--events', needed only by
@@ -977,7 +989,7 @@ tests can render a lone event."
       'claude-client-banner-face))
     ('text (agent-backend-org-prose (or (plist-get event :text) "")))
     ('tool-use
-     (concat "** "
+     (concat "*** "
              (claude-client--faced (format "[tool: %s]" (plist-get event :name))
                                    'claude-client-tool-face)
              (when-let* ((input (claude-client--tool-input-summary event)))
@@ -1016,7 +1028,9 @@ tests can render a lone event."
      (concat "\n"
              (claude-client--faced
               (format "* >>> %s" (agent-backend-org-heading (plist-get event :text)))
-              'claude-client-prompt-face)))
+              'claude-client-prompt-face)
+             (when-let* ((status (plist-get event :status)))
+               (format " :%s:" status))))
     ('note
      (concat (claude-client--faced (format "> %s" (plist-get event :text))
                                    'claude-client-note-face)
@@ -1038,21 +1052,49 @@ away in the org outline.  Each result's rows carry a
 `claude-client-result' property holding its event index, so
 `claude-client-toggle-tool-result' can act on the result under point."
   (let ((at-end (eobp))
+        (event-at-point (get-text-property (point) 'claude-client-event))
+        (offset (- (point) (or (previous-single-property-change
+                                (min (point-max) (1+ (point))) 'claude-client-event)
+                               (point-min))))
+        (old-point (point))
         (inhibit-read-only t)
-        (index -1))
+        (open-groups (agent-backend--open-tool-groups))
+        (index -1)
+        section)
     (erase-buffer)
-    (dolist (event claude-client--events)
+    (dolist (event (append claude-client--events claude-client--queued-prompts))
       (setq index (1+ index))
       (when-let* ((s (claude-client--render-event event index)))
-        (let* ((result (eq (plist-get event :kind) 'tool-result))
-               (start (point)))
-          (when result (insert ":RESULT:\n"))
-          (insert s)
-          (unless (string-suffix-p "\n" s) (insert "\n"))
-          (when result (insert ":END:\n"))
-          (when result
-            (put-text-property start (point) 'claude-client-result index)))))
-    (when at-end (goto-char (point-max)))))
+        (let ((kind (plist-get event :kind)))
+          (pcase kind
+            ('prompt (setq section nil))
+            ('tool-use
+             (unless (eq section 'tools)
+               (agent-backend--insert-tool-group index)
+               (setq section 'tools)))
+            ((or 'text 'finished 'interrupted 'died 'error)
+             (unless (eq section 'response)
+               (insert "** Response\n")
+               (setq section 'response))))
+          (let ((start (point)))
+            (when (eq kind 'tool-result) (insert ":RESULT:\n"))
+            (insert s)
+            (unless (string-suffix-p "\n" s) (insert "\n"))
+            (when (eq kind 'tool-result)
+              (insert ":END:\n")
+              (put-text-property start (point) 'claude-client-result index))
+            (put-text-property start (point) 'claude-client-event event)))))
+    (agent-backend--fold-tool-groups open-groups)
+    (goto-char
+     (if at-end
+         (point-max)
+       (or (when-let* ((event-at-point)
+                       (start (text-property-any (point-min) (point-max)
+                                                 'claude-client-event event-at-point)))
+             (min (+ start offset)
+                  (1- (next-single-property-change
+                       start 'claude-client-event nil (point-max)))))
+           (min old-point (point-max)))))))
 
 (defun claude-client--result-at-point ()
   "Return the event index of the tool result at point, or nil.
@@ -1120,6 +1162,50 @@ prompt rather than dropped."
                           (content . [((type . "text") (text . ,text))])))))
            "\n")))
 
+(defun claude-client--settle-prompt (status)
+  "Record STATUS on the completed prompt heading."
+  (when claude-client--active-prompt
+    (plist-put claude-client--active-prompt :status status)
+    (setq claude-client--active-prompt nil)))
+
+(defun claude-client--cancel-queued-prompts ()
+  "Keep the headings of prompts that can no longer be sent."
+  (when claude-client--queued-prompts
+    (dolist (prompt claude-client--queued-prompts)
+      (plist-put prompt :status 'cancelled)
+      (plist-put prompt :unsent t))
+    (setq claude-client--events
+          (append claude-client--events claude-client--queued-prompts)
+          claude-client--queued-prompts nil)
+    (claude-client--render)))
+
+(defun claude-client--interrupt-context ()
+  "Return instructions for the next turn after an intentional interrupt."
+  (when claude-client--interrupted
+    (concat "Your previous turn was interrupted before it finished, on "
+            "purpose. Do not resume it; re-plan around the input below.\n\n")))
+
+(defun claude-client--begin-prompt (event)
+  "Send prompt EVENT as a new turn on this conversation's process."
+  (let ((text (concat (claude-client--interrupt-context)
+                      (claude-client--prompt-with-notes (plist-get event :text)))))
+    (setq claude-client--active-prompt event
+          claude-client--turn-active t
+          claude-client--turn-started (float-time)
+          claude-client--interrupted nil)
+    (plist-put event :status 'running)
+    (claude-client--push-event (current-buffer) event)
+    (condition-case err
+        (claude-client--send-turn claude-client--process text)
+      (error
+       (claude-client--settle-prompt 'failed)
+       (setq claude-client--turn-active nil
+             claude-client--turn-started nil)
+       (claude-client--push-event (current-buffer)
+                                 (list :kind 'error :text (error-message-string err)))
+       (claude-client--cancel-queued-prompts)
+       (signal (car err) (cdr err))))))
+
 (defun claude-client--send-interrupt (proc)
   "Ask PROC to abandon the turn it is working on.
 Writes the `interrupt' control request the CLI advertises as
@@ -1168,21 +1254,19 @@ can decide to start one."
 ;;;###autoload
 (defun claude-client-input (text)
   "Give TEXT to this conversation, whether or not a turn is running.
-The one input verb behind `s': it sends TEXT as the next turn when the
-conversation is idle, and queues it to be carried into the next turn
-when one is in flight.  It never interrupts.
-
-`s' and `n' used to differ only mid-turn, and there `s' was a dead end
-that errored telling you to press `n' -- so the state the runner already
-knew was something the human had to know too, and get wrong first
-(issue #69).  Stopping a turn is `i', asked for explicitly; `i' then `s'
-composes the old interrupting note, since a note drained after an
-interrupt carries the re-plan preamble."
+The input verb behind `s': it sends TEXT when the conversation is idle
+and queues it as a separate turn when one is in flight.  It never
+interrupts.  Use `claude-client-add-note' to pass context as a note."
   (interactive "sInput: ")
   (unless (derived-mode-p 'claude-client-mode)
     (user-error "Not in a Claude conversation buffer"))
   (if claude-client--turn-active
-      (claude-client-add-note text)
+      (let ((event (list :kind 'prompt :text (string-trim text) :status 'queued)))
+        (when (string-empty-p (plist-get event :text))
+          (user-error "Empty prompt"))
+        (setq claude-client--queued-prompts
+              (append claude-client--queued-prompts (list event)))
+        (claude-client--render))
     (claude-client-send text)))
 
 ;;;###autoload
@@ -1221,9 +1305,7 @@ this was called from seeds that buffer -- see
         (agent-prompt-read
          (lambda (text)
            (when (buffer-live-p conversation)
-             ;; `input', not `send': a turn can start while the prompt
-             ;; buffer is open (a queued note draining, say), and the text
-             ;; should then be carried forward rather than refused.
+             ;; A turn can start while this draft is open.
              (with-current-buffer conversation (claude-client-input text))))
          nil (buffer-name conversation) window source)))))
 
@@ -1240,7 +1322,7 @@ with the one being answered."
     (user-error "Not in a Claude conversation buffer"))
   (cond
    (claude-client--turn-active
-    (user-error "A turn is already running; `s' carries text into the next one"))
+    (user-error "A turn is already running; use `s' to queue another prompt"))
    ((not (process-live-p claude-client--process))
     ;; A killed process leaves the session id behind, and the transcript is
     ;; on disk, so the conversation can be picked up where it stopped --
@@ -1251,13 +1333,7 @@ with the one being answered."
          "No live Claude process; `r' resumes this conversation (`g' starts a new one)")
       (user-error "No live Claude process; start one with `g'")))
    (t
-    (let ((text (claude-client--prompt-with-notes prompt)))
-      (claude-client--push-event (current-buffer)
-                                 (list :kind 'prompt :text prompt))
-      (setq claude-client--turn-active t
-            claude-client--turn-started (float-time)
-            claude-client--interrupted nil)
-      (claude-client--send-turn claude-client--process text)))))
+    (claude-client--begin-prompt (list :kind 'prompt :text prompt :status nil)))))
 
 ;;;; Entry point
 
@@ -1347,14 +1423,15 @@ file change opens an ediff for the human to accept or reject."
         (delete-process claude-client--process))
       (let ((inhibit-read-only t)) (erase-buffer))
       (setq claude-client--events nil
+            claude-client--queued-prompts nil
+            claude-client--active-prompt nil
             claude-client--stdout ""
             claude-client--session-id nil
             claude-client--interrupted nil
             ;; Indices into the log that was just discarded would
             ;; otherwise expand unrelated results in the new one.
             claude-client--expanded-results nil)
-      (let ((text (claude-client--prompt-with-notes prompt))
-            (proc (make-process
+      (let ((proc (make-process
                    :name "claude-client"
                    :buffer nil
                    :command (claude-client--command resume-id)
@@ -1363,15 +1440,12 @@ file change opens an ediff for the human to accept or reject."
                    :filter (lambda (p c) (claude-client--filter buffer p c))
                    :sentinel (lambda (p c)
                                (claude-client--sentinel buffer p c)))))
-        (setq claude-client--process proc
-              claude-client--turn-active t
-              claude-client--turn-started (float-time))
+        (setq claude-client--process proc)
         (when resume-id
           (claude-client--seed-from-transcript resume-id)
           (claude-client--push-event buffer (list :kind 'resumed
                                                   :session resume-id)))
-        (claude-client--push-event buffer (list :kind 'prompt :text prompt))
-        (claude-client--send-turn proc text)))
+        (claude-client--begin-prompt (list :kind 'prompt :text prompt :status nil))))
     (claude-client--display buffer)
     buffer))
 
@@ -1525,7 +1599,8 @@ Every `:prompt' event's text, in log order -- the turns a rewind can
 return to."
   (delq nil
         (mapcar (lambda (event)
-                  (when (eq (plist-get event :kind) 'prompt)
+                  (when (and (eq (plist-get event :kind) 'prompt)
+                             (not (plist-get event :unsent)))
                     (plist-get event :text)))
                 claude-client--events)))
 
@@ -1729,11 +1804,14 @@ on a frame you are not looking at is worse than surprising."
 (defun claude-client-quit ()
   "Kill the CLI subprocess for this buffer."
   (interactive)
+  (claude-client--settle-prompt 'cancelled)
   (when (process-live-p claude-client--process)
     (delete-process claude-client--process))
   (setq claude-client--process nil
         claude-client--turn-active nil
-        claude-client--turn-started nil))
+        claude-client--turn-started nil)
+  (claude-client--cancel-queued-prompts)
+  (claude-client--render))
 
 ;;;; agent-backend methods
 
@@ -1758,6 +1836,13 @@ turn -- so this only checks the executable is runnable."
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (claude-client-send prompt)))))
+
+(cl-defmethod agent-backend-input ((backend claude-client-backend) text)
+  "Submit TEXT to BACKEND's conversation, even if a turn is running."
+  (let ((buffer (oref backend buffer)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (claude-client-input text)))))
 
 (cl-defmethod agent-backend-interrupt ((backend claude-client-backend))
   "Abandon the turn BACKEND's conversation is working on."

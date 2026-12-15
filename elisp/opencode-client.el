@@ -176,6 +176,14 @@ changing the underlying conversation."
    (message-parts :initarg :message-parts
                   :initform (make-hash-table :test 'equal)
                   :documentation "Hash table mapping message ID -> ordered part IDs.")
+   (pending-input :initform nil
+                  :documentation "Ordered inbox entries and cancelled entries kept for display.")
+   (prompt-status :initform (make-hash-table :test 'equal)
+                  :documentation "Observed prompt status by message ID.")
+   (active-prompt :initform nil
+                  :documentation "ID of the queued prompt delivered to the current execution.")
+   (prompt-requests :initform nil
+                    :documentation "Prompt IDs awaiting HTTP acknowledgement, oldest first.")
     (directory :initarg :directory :initform nil
                :documentation "Absolute V2 session location directory.")
     (turn-state :initform 'finished
@@ -248,26 +256,25 @@ resolves."
                          (base64-encode-string
                           (concat "opencode:" pw) t)))))))
 
-(defun opencode-client--request (method path &optional body backend)
-  "Perform a synchronous HTTP METHOD on PATH, returning parsed JSON.
+(defun opencode-client--request (method path &optional body backend then else)
+  "Perform HTTP METHOD on PATH, returning parsed JSON by default.
 BODY, when non-nil, is encoded as a JSON request body.  BACKEND selects
 the server when non-nil (its own host/port); nil uses the defaults.
-Errors are surfaced as user errors rather than raw signals."
+With THEN and ELSE callbacks, perform the request asynchronously.
+Synchronous setup errors are surfaced as user errors."
   (opencode-client--ensure-plz)
   (condition-case err
-      (let* ((url (concat (opencode-client--base-url backend) path))
-             (json-object-type 'alist)
-             (json-array-type 'list)
-             (res (apply #'plz method url
-                         (append
-                           (list :headers (opencode-client--headers backend)
-                                 :timeout opencode-client-request-timeout
-                                 :as (lambda ()
-                                       (unless (eobp) (json-read))))
-                           (when (or body (memq method '(post put patch)))
-                             (list :body (json-encode
-                                          (or body (make-hash-table)))))))))
-        res)
+       (apply #'plz method (concat (opencode-client--base-url backend) path)
+              (append
+               (list :headers (opencode-client--headers backend)
+                     :timeout opencode-client-request-timeout
+                     :as (lambda ()
+                           (let ((json-object-type 'alist)
+                                 (json-array-type 'list))
+                             (unless (eobp) (json-read)))))
+               (when then (list :then then :else else))
+               (when (or body (memq method '(post put patch)))
+                 (list :body (json-encode (or body (make-hash-table)))))))
     (error (user-error "opencode request failed (%s %s): %s"
                        method path (error-message-string err)))))
 
@@ -648,6 +655,59 @@ text part; an assistant message contributes its `content' items
     (puthash message (append (gethash message (oref backend message-parts)) (list id))
              (oref backend message-parts))))
 
+(defun opencode-client--remember-inbox-item (backend item &optional id)
+  "Record user ITEM from BACKEND's inbox as queued, using ID when supplied."
+  (let ((id (or id (alist-get 'id item)))
+        (text (alist-get 'text (alist-get 'payload item))))
+    (when (and id (equal (alist-get 'type item) "user") (stringp text)
+               (not (equal (alist-get 'delivery item) "steer"))
+               (not (member id (oref backend messages)))
+               (memq (gethash id (oref backend prompt-status)) '(nil unknown)))
+      (unless (assoc id (oref backend pending-input))
+        (oset backend pending-input
+              (append (oref backend pending-input) (list (cons id text)))))
+      (puthash id 'queued (oref backend prompt-status)))))
+
+(defun opencode-client--deliver-inbox-item (backend id)
+  "Place the delivered inbox item ID in BACKEND's chronological messages."
+  (when-let* ((entry (assoc id (oref backend pending-input))))
+    (let ((pid (format "%s:text" id)))
+      (opencode-client--put-part
+       backend id pid `((id . ,pid) (type . "text") (role . "user") (text . ,(cdr entry)))))
+    (oset backend pending-input (assoc-delete-all id (oref backend pending-input)))
+    (oset backend active-prompt id)
+    (puthash id 'running (oref backend prompt-status))))
+
+(defun opencode-client--reconcile-inbox (backend inbox)
+  "Refresh pending entries from INBOX without duplicating delivered prompts."
+  (let* ((statuses (oref backend prompt-status))
+         (last-prompt
+          (seq-find (lambda (id)
+                      (member (format "%s:text" id) (gethash id (oref backend message-parts))))
+                    (reverse (oref backend messages))))
+         (active (oref backend active-prompt)))
+    (when (and active (eq (oref backend turn-state) 'idle))
+      ;; We lost the terminal event, so history alone cannot confirm the outcome.
+      (puthash active 'unknown statuses)
+      (oset backend active-prompt nil))
+    (dolist (entry (oref backend pending-input))
+      (when (eq (gethash (car entry) statuses) 'queued)
+        (cond
+         ((and (equal last-prompt (car entry)) (eq (oref backend turn-state) 'working))
+          (oset backend active-prompt last-prompt)
+          (puthash last-prompt 'running statuses))
+         ((member (car entry) (oref backend messages))
+          (puthash (car entry) 'unknown statuses))
+         ((not (member (car entry) (oref backend prompt-requests)))
+          (remhash (car entry) statuses)))))
+    (oset backend pending-input
+          (seq-filter (lambda (entry)
+                        (or (memq (gethash (car entry) statuses) '(cancelled unknown))
+                            (member (car entry) (oref backend prompt-requests))))
+                      (oref backend pending-input)))
+    (dolist (item inbox)
+      (opencode-client--remember-inbox-item backend item))))
+
 (defun opencode-client--apply-event (buffer event)
   "Apply a V2 EVENT for BUFFER's session only.
 Durable and transient events have IDs, but only durable events have sequence
@@ -694,6 +754,14 @@ numbers.  Never use one global sequence to discard transient deltas."
     ((or "session.execution.succeeded" "session.execution.failed" "session.execution.interrupted")
      (oset backend turn-state 'idle)
      (oset backend turn-started nil)
+     (when-let* ((id (oref backend active-prompt)))
+       (puthash id (pcase type
+                     ("session.execution.failed" 'failed)
+                     ("session.execution.interrupted" 'cancelled)
+                     (_ 'done))
+                (oref backend prompt-status))
+       (oset backend active-prompt nil)
+       (agent-backend-render backend))
      (when (equal type "session.execution.failed")
        (agent-backend--publish buffer (list :kind 'error :text (opencode-client--error-text data))))
      (agent-backend--publish
@@ -701,16 +769,18 @@ numbers.  Never use one global sequence to discard transient deltas."
                    :subtype type))
      (opencode-client--schedule-refresh backend))
     ("session.inbox.enqueued"
-     (let* ((item (alist-get 'item data))
-            (mid (alist-get 'inboxID data))
-            (text (alist-get 'text (alist-get 'payload item))))
-       (when (and mid (equal (alist-get 'type item) "user") (stringp text))
-         (let ((pid (format "%s:text" mid)))
-           (opencode-client--put-part
-            backend mid pid `((id . ,pid) (type . "text") (role . "user") (text . ,text)))
-           ;; Local sends already publish prompt.  The inbox event updates
-           ;; the display without duplicating the transcript entry.
-           (agent-backend-render backend)))))
+     (opencode-client--remember-inbox-item backend (alist-get 'item data)
+                                          (alist-get 'inboxID data))
+     (agent-backend-render backend))
+    ("session.inbox.delivered"
+     (opencode-client--deliver-inbox-item backend (alist-get 'inboxID data))
+     (agent-backend-render backend)
+     (opencode-client--schedule-refresh backend))
+    ("session.inbox.cancelled"
+     (when-let* ((id (alist-get 'inboxID data))
+                 ((assoc id (oref backend pending-input))))
+       (puthash id 'cancelled (oref backend prompt-status))
+       (agent-backend-render backend)))
     ((or "session.text.started" "session.text.delta" "session.text.ended"
          "session.reasoning.started" "session.reasoning.delta" "session.reasoning.ended")
      (let* ((mid (alist-get 'assistantMessageID data))
@@ -765,7 +835,7 @@ numbers.  Never use one global sequence to discard transient deltas."
     ("form.created" (opencode-client--ask-question backend buffer (alist-get 'form data)))
     ((or "form.replied" "form.cancelled")
      (opencode-client--dismiss-form backend (alist-get 'id data)))
-    ((or "session.inbox.delivered" "session.message.content.updated" "session.moved")
+    ((or "session.message.content.updated" "session.moved")
      (opencode-client--schedule-refresh backend))
     (_ nil)))
 
@@ -1088,7 +1158,7 @@ The legacy _LINES argument is ignored.  FACE styles the section label."
                                                  'opencode-client-tool-error-face))))
     (propertize
      (concat
-      "** "
+      "*** "
       (opencode-client--faced
        (format "[tool: %s]" (or (alist-get 'name part) (alist-get 'tool part) "unknown"))
        'opencode-client-tool-face)
@@ -1152,8 +1222,15 @@ must stay org's own folding key, which is what the outline is for
                         position 'opencode-client-part-id nil (point-max)))))
     found))
 
-(defun opencode-client--render-part (pid)
-  "Return a rendered string for part PID, or nil to skip it.
+(defun opencode-client--render-prompt (text status)
+  "Format prompt TEXT with an observed STATUS as an Org heading."
+  (concat (opencode-client--faced
+           (concat "\n* >>> " (agent-backend-org-heading text))
+           'opencode-client-prompt-face)
+          (when status (format " :%s:" status))))
+
+(defun opencode-client--render-part (pid &optional mid)
+  "Return a rendered string for part PID of message MID, or nil to skip it.
 A user text part opens a level-1 heading; assistant prose is rendered as
 org, so its fenced code blocks fontify and fold (issue #127)."
   (when-let* ((backend (opencode-client--instance)))
@@ -1162,14 +1239,12 @@ org, so its fenced code blocks fontify and fold (issue #127)."
       (pcase type
         ("text"
          (if (equal (alist-get 'role part) "user")
-             (opencode-client--faced
-              (concat "\n* >>> "
-                      (agent-backend-org-heading (or (alist-get 'text part) "")))
-              'opencode-client-prompt-face)
+             (opencode-client--render-prompt (alist-get 'text part)
+                                            (gethash mid (oref backend prompt-status)))
            (agent-backend-org-prose (or (alist-get 'text part) ""))))
         ("reasoning"
          (opencode-client--faced
-          (concat "  · " (or (alist-get 'text part) ""))
+          (concat "  · " (agent-backend-org-prose (alist-get 'text part)))
           'opencode-client-reasoning-face))
         ("tool" (opencode-client--render-tool pid part))
         (_ nil)))))
@@ -1185,15 +1260,34 @@ org, so its fenced code blocks fontify and fold (issue #127)."
                           (opencode-client--view-anchor (window-start window))
                           (opencode-client--view-anchor (window-point window))))
                   (get-buffer-window-list (current-buffer) nil t)))
-          (inhibit-read-only t))
+          (inhibit-read-only t)
+          (open-groups (agent-backend--open-tool-groups))
+          section)
       (erase-buffer)
       (dolist (mid (oref backend messages))
         (dolist (pid (gethash mid (oref backend message-parts)))
-          (when-let* ((s (opencode-client--render-part pid)))
-            (let ((start (point)))
-              (insert s)
-              (unless (string-suffix-p "\n" s) (insert "\n"))
-              (add-text-properties start (point) (list 'opencode-client-part-id pid))))))
+          (when-let* ((s (opencode-client--render-part pid mid)))
+            (let* ((part (gethash pid (oref backend parts)))
+                   (kind (cond ((equal (alist-get 'role part) "user") 'prompt)
+                               ((equal (alist-get 'type part) "tool") 'tools)
+                               (t 'response))))
+              (unless (eq kind section)
+                (pcase kind
+                  ('tools (agent-backend--insert-tool-group pid))
+                  ('response (insert "** Response\n")))
+                (setq section kind))
+              (let ((start (point)))
+                (insert s)
+                (unless (string-suffix-p "\n" s) (insert "\n"))
+                (add-text-properties start (point) (list 'opencode-client-part-id pid)))))))
+      (dolist (entry (oref backend pending-input))
+        (let ((start (point))
+              (id (car entry)))
+          (unless (member id (oref backend messages))
+            (insert (opencode-client--render-prompt
+                     (cdr entry) (gethash id (oref backend prompt-status))) "\n")
+            (put-text-property start (point) 'opencode-client-part-id (format "%s:text" id)))))
+      (agent-backend--fold-tool-groups open-groups)
       (goto-char (if at-end (point-max) (opencode-client--anchor-position anchor)))
       (dolist (view views)
         (when (window-live-p (car view))
@@ -1305,6 +1399,8 @@ inside a snapshot request trigger another snapshot, not duplicate deltas."
                            'get (opencode-client--session-path backend "/permission") nil backend))
              (forms (opencode-client--data
                      'get (opencode-client--session-path backend "/form") nil backend))
+             (inbox (opencode-client--data
+                     'get (opencode-client--session-path backend "/inbox") nil backend))
              (history (opencode-client--pages
                        (concat (opencode-client--session-path backend "/message") "?order=asc") backend)))
         (when (and (= generation (oref backend generation))
@@ -1331,6 +1427,7 @@ inside a snapshot request trigger another snapshot, not duplicate deltas."
                   (when (eq (oref backend turn-state) 'working)
                     (let ((busy (alist-get 'busy (alist-get 'time info))))
                       (if busy (/ busy 1000.0) (float-time)))))
+            (opencode-client--reconcile-inbox backend inbox)
             (let (stale)
               (maphash
                (lambda (id _)
@@ -1445,22 +1542,56 @@ inside a snapshot request trigger another snapshot, not duplicate deltas."
           (dolist (id ids) (opencode-client--dismiss-form backend id)))
         (agent-backend--publish buffer (list :kind 'state-changed))))))
 
+(defun opencode-client--submit-next-prompt (backend)
+  "Submit the first unacknowledged BACKEND prompt without blocking Emacs."
+  (when-let* ((id (car (oref backend prompt-requests))))
+    (let ((buffer (oref backend buffer))
+          (prompt (cdr (assoc id (oref backend pending-input)))))
+      (cl-labels
+          ((finish (reply failure)
+             (oset backend prompt-requests (cdr (oref backend prompt-requests)))
+             (when (and (buffer-live-p buffer)
+                        (eq backend (buffer-local-value 'agent-backend--instance buffer))
+                        (not (oref backend stopped)))
+               (if failure
+                   (progn
+                     (when (eq (gethash id (oref backend prompt-status)) 'queued)
+                       (puthash id 'unknown (oref backend prompt-status)))
+                     (agent-backend--publish buffer (list :kind 'error :text failure))
+                     (message "%s" failure))
+                 (opencode-client--remember-inbox-item backend (opencode-client--unwrap reply))
+                 (agent-backend--publish buffer (list :kind 'prompt :text prompt)))
+               (agent-backend-render backend)
+               (opencode-client--submit-next-prompt backend))))
+        (condition-case err
+            (opencode-client--request
+             'post (opencode-client--session-path backend "/prompt")
+             `((id . ,id) (text . ,prompt) (delivery . "queue")) backend
+             (lambda (reply) (finish reply nil))
+             (lambda (_err) (finish nil "OpenCode did not acknowledge the prompt")))
+          (error (finish nil (error-message-string err))))))))
+
 (cl-defmethod agent-backend-send ((backend opencode-client-backend) prompt)
-  "Send PROMPT to BACKEND's session as the next turn.
-Posted with `queue' delivery, so text arriving mid-turn is run as the
-next turn rather than refused.  That is already what the input verb
-promises, so opencode needs no `agent-backend-input' method of its own
--- the base default routes here (issue #69)."
-  (let ((id (oref backend session-id)))
-    (unless id (user-error "opencode: no active session"))
-    (opencode-client--request
-     'post (format "/api/session/%s/prompt" id)
-     `((text . ,prompt)
-       (delivery . "queue"))
-     backend)
-    (when-let* ((buffer (oref backend buffer)))
-      (agent-backend--publish buffer (list :kind 'prompt :text prompt)))
-    (message "opencode: prompt sent")))
+  "Queue PROMPT for BACKEND's session in submission order."
+  (unless (oref backend session-id)
+    (user-error "opencode: no active session"))
+  (if (and (buffer-live-p (oref backend buffer)) (not (oref backend stopped)))
+      (let ((pending (oref backend prompt-requests))
+            (id (concat "msg_" (secure-hash 'sha256
+                                             (format "%s:%s:%s" (current-time)
+                                                     (emacs-pid) (random))))))
+        (opencode-client--remember-inbox-item
+         backend `((id . ,id) (type . "user") (payload . ((text . ,prompt)))))
+        (oset backend prompt-requests (append pending (list id)))
+        (agent-backend-render backend)
+        (unless pending (opencode-client--submit-next-prompt backend)))
+    (let ((reply (opencode-client--request
+                  'post (opencode-client--session-path backend "/prompt")
+                  `((text . ,prompt) (delivery . "queue")) backend)))
+      (when-let* ((buffer (oref backend buffer))
+                  ((buffer-live-p buffer)))
+        (agent-backend--publish buffer (list :kind 'prompt :text prompt)))
+      reply)))
 
 (cl-defmethod agent-backend-interrupt ((backend opencode-client-backend))
   "Interrupt the running turn in BACKEND's session."
@@ -1655,16 +1786,20 @@ transient instance around the current project's selected session."
   "Compose a prompt for the active session from any buffer.
 An active region in the source buffer seeds the composition with a quote
 or file-and-line reference; see `agent-prompt-region-seed'.  The prompt
-splits the conversation's window, displaying it first if necessary.
+splits an existing conversation's window, displaying it first if needed,
+even when `agent-prompt-use-minibuffer' is enabled.  When attaching to a
+session for the first time, respect that option.
 With prefix arg STEER, deliver it as a steering message mid-turn."
   (interactive "P")
   (let* ((source (current-buffer))
          (backend (opencode-client--active-backend))
          (id (oref backend session-id))
-         (conversation (or (opencode-client--conversation id backend)
+         (existing (opencode-client--conversation id backend))
+         (conversation (or existing
                            (opencode-client--open-buffer id id t backend)))
          (window (or (get-buffer-window conversation t)
-                     (progn (pop-to-buffer conversation) (selected-window)))))
+                     (progn (pop-to-buffer conversation) (selected-window))))
+         (agent-prompt-use-minibuffer (and (not existing) agent-prompt-use-minibuffer)))
     (agent-prompt-read
      (lambda (text)
        (when (buffer-live-p conversation)

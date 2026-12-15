@@ -131,18 +131,11 @@ which stays right if the lines move on. The cutoff is
 Set `agent-prompt-region-seed` to `fenced`, `reference`, or nil to force one
 shape or switch the seeding off.
 
-**Appearance.** The buffer separates what the harness did from what the model
-said. Structural chrome — the session banner, prompts, tool calls and their
-answers, notes, the turn-end marker — carries its own faces
-(`claude-client-banner-face` and friends, all customizable). The model's own
-prose is fontified as markdown, which is what it emits: headings, emphasis,
-inline code and fenced code blocks all render, the last with native
-per-language highlighting.
-
-Fontification happens in an off-screen scratch buffer whose text properties are
-copied in, so no markdown mode is ever active in the conversation buffer and
-its single-letter keys keep working. `markdown-mode` is a soft dependency:
-without it prose renders as plain text and the chrome faces still apply.
+**Appearance.** The Claude and OpenCode conversations use an Org outline.
+Prompts are top-level headings. `Tools` sections start folded; press `TAB` on
+the section heading to show its calls. `Response` is a sibling, so folding
+tools leaves the reply visible. Fenced code in model replies becomes Org
+source blocks with per-language highlighting.
 
 Tool results are bounded to `claude-client-tool-result-lines` (default 6),
 because a `git diff` or a whole-file `Read` otherwise dumps its entire payload
@@ -154,15 +147,12 @@ Lines that are a bare field label with no value — the dozen `labels:` /
 `assignees:` rows `gh issue view` answers with — are dropped outright. Set the
 option to `nil` to show every line.
 
-**Input.** `s` is the only input key. Idle, it sends what you wrote as the
-next turn; mid-turn, it queues it to be carried into the next one. It never
-interrupts — `i` does that, and `i` then `s` is how you redirect the model
-now, because a note drained after an interrupt carries a re-plan preamble
-telling the model not to resume. `s` used to be a dead end mid-turn, erroring
-to tell you to press `n`; `n` is gone, and so is the `claude-client-note-interrupts`
-option that silently decided whether typing abandoned the model's work.
-`claude-client-max-pending-notes` (default 20) bounds the queue, dropping
-oldest first.
+**Input.** `s` sends a prompt. While a turn is running, each additional prompt
+gets its own `:queued:` heading and runs in order in the same session. The
+heading becomes `:running:`, then `:done:`, `:failed:`, or `:cancelled:`.
+Replies appear under the prompt they answer. Use `i` to interrupt the active
+turn. Explicit notes still use the separate note queue, bounded by
+`claude-client-max-pending-notes` (default 20).
 
 **Permission gate.** A tool call the session is not allowed to make is a
 question rather than a dead end: it raises a small buffer naming the tool and
@@ -250,8 +240,9 @@ standalone endpoint, configure `opencode-client-host`, `-port`, and optional
   Resume reattaches to the existing ID and recovers its complete paginated history.
 - In the chat buffer: `C-c C-c` to send a prompt (prefix arg steers a running
   turn), `C-c C-k` to interrupt. Permission and question requests are answered
-  from Emacs. Ordinary input queues; steering is explicit. Working/idle comes
-  from execution events, not individual model steps.
+  from Emacs. Ordinary prompts appear immediately as `:queued:`; OpenCode
+  delivery changes the heading to `:running:`, and execution events settle it.
+  Replies appear under the delivered prompt, above prompts still in the queue.
 - **`?`** toggles the available session keybindings, including the shared backend
   keys and TAB tool expansion. This also works in Evil normal/motion states.
   Press `?` or `q` in the help window to close only the help, not the session.
@@ -263,6 +254,8 @@ buffer beside that conversation. Short selections are quoted with file/line
 context; longer selections become file-and-line references, using the shared
 `agent-prompt-region-seed` settings. Add your question and send with `C-c C-c`,
 or discard with `C-c C-k`. With no selection, the composer opens empty.
+When the conversation is already open, this command uses the composition
+window even if `agent-prompt-use-minibuffer` is enabled.
 The target stays fixed while you edit the draft. A prefix argument steers a
 running turn; without it, input queues normally.
 

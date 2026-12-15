@@ -1083,12 +1083,47 @@ untouched."
       (when in-block (push end-marker out))
       (mapconcat #'identity (nreverse out) "\n"))))
 
+(declare-function org-fold-hide-subtree "org-fold" ())
+(declare-function org-flag-subtree "org" (flag))
+
+(defun agent-backend--open-tool-groups ()
+  "Return the IDs of tool groups whose children are visible."
+  (let ((open (make-hash-table :test #'equal)))
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "^\\*\\* Tools$" nil t)
+        (when-let* ((id (get-text-property (line-beginning-position)
+                                           'agent-backend-tool-group)))
+          (unless (invisible-p (1+ (point)))
+            (puthash id t open)))))
+    open))
+
+(defun agent-backend--insert-tool-group (id)
+  "Insert a Tools heading identified by its first tool ID."
+  (insert (propertize "** Tools" 'agent-backend-tool-group id) "\n"))
+
+(defun agent-backend--fold-tool-groups (open)
+  "Fold rendered tool groups by default, except IDs recorded in OPEN."
+  (when (derived-mode-p 'agent-backend-mode)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "^\\*\\* Tools$" nil t)
+        (when-let* ((id (get-text-property (line-beginning-position)
+                                           'agent-backend-tool-group)))
+          (unless (gethash id open)
+            (save-excursion
+              (beginning-of-line)
+              (if (fboundp 'org-fold-hide-subtree)
+                  (org-fold-hide-subtree)
+                (with-suppressed-warnings ((obsolete org-flag-subtree))
+                  (org-flag-subtree t))))))))))
+
 (define-derived-mode agent-backend-mode org-mode "agent"
   "Major mode for a conversation buffer driven by an `agent-backend'.
 The backend instance lives in the buffer-local `agent-backend--instance'.
 The buffer is an org buffer so a turn is an outline (prompt, tool calls,
 results) and model prose fontifies and folds as org; it stays read-only
-for the human, since input goes through the minibuffer prompt."
+because input goes through the prompt composer."
   (setq-local truncate-lines nil)
   (setq-local buffer-read-only t)
   ;; Keep the state before full-width layouts such as doom-modeline.

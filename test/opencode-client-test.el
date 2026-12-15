@@ -103,7 +103,7 @@
   (let ((source (generate-new-buffer " *opencode-compose-source*"))
         (conversation (generate-new-buffer " *opencode-compose-conversation*"))
         (other (generate-new-buffer " *opencode-compose-other*"))
-        (agent-prompt-use-minibuffer nil)
+        (agent-prompt-use-minibuffer t)
         (agent-prompt-region-seed 'auto)
         prompt callback sent expected-source)
     (unwind-protect
@@ -136,7 +136,7 @@
                            (check origin expected-source)
                            (check (window-buffer window) conversation)
                            (setq prompt (funcall read-prompt fn initial label window origin)))))
-                (it "quotes the selection from a source buffer into the selected conversation"
+                (it "quotes the selection in a prompt window even with the minibuffer preference"
                   (opencode-client-compose)
                   (check-that (buffer-live-p prompt))
                   (check-that
