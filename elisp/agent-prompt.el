@@ -213,6 +213,21 @@ the lines again instead of searching for the snippet."
           (string-trim-right
            (buffer-substring-no-properties beg end))))
 
+(declare-function org-escape-code-in-string "org" (text))
+
+(defun agent-prompt--region-for-org (beg end start-line end-line)
+  "Quote BEG to END in an Org draft, labelled with START-LINE and END-LINE."
+  (let ((label (agent-prompt--region-label start-line end-line))
+        (text (string-trim-right (buffer-substring-no-properties beg end))))
+    (if (derived-mode-p 'org-mode)
+        (concat label "\n\n" text)
+      (require 'org)
+      (let ((lang (agent-prompt--fence-language)))
+        (concat label "\n\n"
+                (if lang (concat "#+begin_src " lang) "#+begin_example")
+                "\n" (org-escape-code-in-string text) "\n"
+                (if lang "#+end_src" "#+end_example"))))))
+
 (defun agent-prompt--region-reference (start-line end-line)
   "Return an at-mention pointing at lines START-LINE to END-LINE.
 Delegates to `agent-backend-selection-reference' when the shared core is
@@ -224,11 +239,13 @@ not require the backend layer."
       (agent-backend-selection-reference)
     (format "@%s" (agent-prompt--region-label start-line end-line))))
 
-(defun agent-prompt-region-seed (&optional buffer)
+(defun agent-prompt-region-seed (&optional buffer org-draft)
   "Return seed text for the active region in BUFFER, or nil when there is none.
 BUFFER defaults to the current one.  The shape follows
 `agent-prompt-region-seed': a fenced block for a selection small enough
 to read in the prompt window, an `@path:lines' reference otherwise.
+With ORG-DRAFT, keep Org selections as Org and quote other selections
+in an Org block so the draft can be exported.
 
 Called before the composition buffer takes a window, because selecting
 another window is one of the things that can deactivate the region."
@@ -242,7 +259,10 @@ another window is one of the things that can deactivate the region."
                 (_ (and (<= (1+ (- end-line start-line))
                             agent-prompt-region-fence-max-lines)
                         (<= (- end beg) agent-prompt-region-fence-max-chars))))
-              (agent-prompt--region-fence beg end start-line end-line)
+               (funcall (if org-draft
+                            #'agent-prompt--region-for-org
+                          #'agent-prompt--region-fence)
+                        beg end start-line end-line)
             (agent-prompt--region-reference start-line end-line)))))))
 
 ;;;; Windows

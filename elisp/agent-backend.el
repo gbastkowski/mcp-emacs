@@ -1033,11 +1033,20 @@ one line, and a prompt pasted from a terminal often is not."
 
 (defun agent-backend--org-emphasis (line)
   "Return LINE with markdown bold and inline code spelled as org.
-Best effort only: italics, links and tables keep their markdown
-spelling, which reads acceptably as org prose."
+Best effort only: italics and links keep their markdown spelling."
   (let ((line (replace-regexp-in-string "\\*\\*\\([^ \t\n][^\n]*?\\)\\*\\*"
                                         "*\\1*" line)))
     (replace-regexp-in-string "`\\([^`\n]+\\)`" "~\\1~" line)))
+
+(defun agent-backend--org-table-rule (line previous)
+  "Convert LINE to an Org table rule if it follows a table row PREVIOUS."
+  (when (and previous (string-match-p "\\`[ \t]*|" previous)
+             (string-match-p "\\`[ \t]*|[ \t]*:?-+" line))
+    (let ((cells (split-string (string-trim
+                                line "[ \t]*|[ \t]*" "[ \t|]*")
+                               "|" nil "[ \t]+")))
+      (when (seq-every-p (lambda (cell) (string-match-p "\\`:?-+:?\\'" cell)) cells)
+        (concat "|" (mapconcat (lambda (_) "---") cells "+") "|")))))
 
 (defun agent-backend--org-escape-structure (line)
   "Return LINE unable to open a heading, drawer or org keyword.
@@ -1077,9 +1086,10 @@ untouched."
               (push "#+begin_example" out)
               (setq end-marker "#+end_example"))
             (setq in-block t)))
-         (t (push (agent-backend--org-escape-structure
-                   (agent-backend--org-emphasis line))
-                  out))))
+          (t (push (or (agent-backend--org-table-rule line (car out))
+                       (agent-backend--org-escape-structure
+                        (agent-backend--org-emphasis line)))
+                   out))))
       (when in-block (push end-marker out))
       (mapconcat #'identity (nreverse out) "\n"))))
 

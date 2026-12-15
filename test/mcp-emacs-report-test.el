@@ -10,6 +10,7 @@
 ;; whichever `cl-letf' runs first would otherwise be binding a void symbol
 ;; and the real buffer would open during the test.
 (require 'agent-prompt)
+(require 'agent-backend)
 
 ;; --- 4.1 Handler validation --------------------------------------------------
 
@@ -147,7 +148,30 @@
     (check (mcp-emacs-report--org-to-md "* A\nx\n\n* B\ny")
            "# A\n\nx\n\n# B\n\ny"))
   (it "leaves plain text without org markup untouched"
-    (check (mcp-emacs-report--org-to-md "just a sentence") "just a sentence")))
+    (check (mcp-emacs-report--org-to-md "just a sentence") "just a sentence"))
+  (it "exports a native Org table without HTML"
+    (check (mcp-emacs-report--org-to-md
+            "| File | Purpose |\n|------+---------|\n| ~config.json~ | Defaults |")
+           "| File | Purpose |\n| --- | --- |\n| `config.json` | Defaults |"))
+  (it "exports a selected conversation table as a GitHub Markdown table"
+    (let* ((agent-prompt-region-seed 'fenced)
+           (body
+            (with-temp-buffer
+              (agent-backend-mode)
+              (let ((inhibit-read-only t))
+                (insert "| File | What it's for |\n"
+                        "| --- | --- |\n"
+                        "| [~config.json~](config.json) | Default settings |\n"))
+              (setq-local transient-mark-mode t)
+              (push-mark (point-min) t t)
+              (mcp-emacs-report--initial "bug" (current-buffer))))
+           (markdown (mcp-emacs-report--org-to-md body)))
+      (check-that (string-match-p "^| File | What it's for |$" markdown))
+      (check-that (string-match-p "^| --- | --- |$" markdown))
+      (check (car (last (seq-filter (lambda (line) (string-prefix-p "|" line))
+                                    (split-string markdown "\n"))))
+             "| [`config.json`](config.json) | Default settings |")
+      (check (string-match-p "<table\\|```" markdown) nil))))
 
 ;; --- 4.5 Filing what was composed --------------------------------------------
 

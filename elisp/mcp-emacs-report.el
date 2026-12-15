@@ -169,8 +169,14 @@ returns the manual-filing text so the caller can file by hand.  Signals a
 
 (declare-function agent-prompt-read "agent-prompt"
                   (callback &optional initial label output-window source))
-(declare-function agent-prompt-region-seed "agent-prompt" (&optional buffer))
+(declare-function agent-prompt-region-seed "agent-prompt" (&optional buffer org-draft))
 (declare-function org-export-as "ox" (&rest args))
+(declare-function org-export-data "ox" (data info))
+(declare-function org-export-get-backend "ox" (name))
+(declare-function org-export-define-derived-backend "ox" (child parent &rest args))
+(declare-function org-export-with-backend "ox" (backend data contents info))
+(declare-function org-element-contents "org-element" (element))
+(declare-function org-element-property "org-element" (property element &optional dflt))
 ;; Declare the special variable borrowed from `agent-prompt' so the
 ;; byte-compiler keeps the dynamic binding -- it would otherwise read the
 ;; `let*' in `mcp-emacs-report--compose' as a dead lexical binding.
@@ -184,6 +190,7 @@ returns the manual-filing text so the caller can file by hand.  Signals a
 (defvar org-export-with-toc)
 (defvar org-export-with-section-numbers)
 (defvar org-export-with-title)
+(defvar org-export-use-babel)
 
 (defgroup mcp-emacs-report nil
   "Filing issues about mcp-emacs itself."
@@ -269,21 +276,65 @@ gone by then, so what the human wrote has to land somewhere visible."
     (goto-char (point-min))
     (display-buffer (current-buffer))))
 
+(defun mcp-emacs-report--markdown-table (table contents info)
+  "Export Org TABLE to a GitHub Markdown table using export INFO.
+Use the parent exporter with CONTENTS for nonstandard table syntax."
+  (if (eq (org-element-property :type table) 'table.el)
+      (org-export-with-backend 'md table contents info)
+    (let (rows width)
+      (dolist (row (org-element-contents table))
+        (if (eq (org-element-property :type row) 'rule)
+            (push 'rule rows)
+          (let ((cells (mapcar
+                        (lambda (cell)
+                          (let ((text (string-trim
+                                       (org-export-data (org-element-contents cell) info))))
+                            ;; Conversation Markdown links can contain an Org code label.
+                            (setq text (replace-regexp-in-string
+                                        "\\[~\\([^~]+\\)~\\](" "[`\\1`](" text))
+                            (replace-regexp-in-string "|" "\\|" text t t)))
+                        (org-element-contents row))))
+            (setq width (max (or width 0) (length cells)))
+            (push cells rows))))
+      (when (and width (> width 0))
+        (setq rows (nreverse rows))
+        (let* ((header (unless (eq (car rows) 'rule) (car rows)))
+               (separator (cadr rows))
+               (has-header (and header
+                                (or (eq separator 'rule)
+                                    ;; Older transcripts retained the Markdown separator.
+                                    (and separator
+                                         (seq-every-p
+                                          (lambda (cell) (string-match-p "\\`:?-+:?\\'" cell))
+                                          separator)))))
+               (data (delq 'rule (if has-header (cddr rows) rows))))
+          (mapconcat
+           (lambda (cells)
+             (concat "| " (string-join
+                           (append cells (make-list (- width (length cells)) "")) " | ")
+                     " |"))
+           (append (list (and has-header header) (make-list width "---")) data)
+           "\n"))))))
+
 (defun mcp-emacs-report--org-to-md (body)
   "Return BODY exported from Org to Markdown, or BODY unchanged.
-Exports through the built-in ox-md backend (bundled with org, no extra
-dependency) so a report written in an org-mode composition buffer files as
-markdown on GitHub.  Falls back to the input unchanged when the export is
-unavailable, rather than failing the filing."
+Uses Org's Markdown exporter with a table translator for GitHub.
+Falls back to the input unchanged when the exporter is unavailable."
   (if (require 'ox-md nil t)
-      (with-temp-buffer
-        (insert (or body ""))
-        (org-mode)
-        (let ((org-export-with-toc nil)
-              (org-export-with-section-numbers nil)
-              (org-export-with-title nil))
-          (string-trim
-           (replace-regexp-in-string "\n\n\n+" "\n\n" (org-export-as 'md)))))
+      (progn
+        (unless (org-export-get-backend 'mcp-emacs-report-md)
+          (org-export-define-derived-backend 'mcp-emacs-report-md 'md
+            :translate-alist '((table . mcp-emacs-report--markdown-table))))
+        (with-temp-buffer
+          (insert (or body ""))
+          (org-mode)
+          (let ((org-export-with-toc nil)
+                (org-export-with-section-numbers nil)
+                (org-export-with-title nil)
+                (org-export-use-babel nil))
+            (string-trim
+             (replace-regexp-in-string "\n\n\n+" "\n\n"
+                                       (org-export-as 'mcp-emacs-report-md))))))
     body))
 
 (defun mcp-emacs-report--file-composed (kind text)
@@ -319,7 +370,7 @@ usually what the report is about -- followed by KIND's template.  A
 leading blank line keeps the first line free for the title."
   (let* ((seed (and source
                     (fboundp 'agent-prompt-region-seed)
-                    (agent-prompt-region-seed source)))
+                     (agent-prompt-region-seed source t)))
          (template (and mcp-emacs-report-template
                         (cdr (assoc kind mcp-emacs-report--templates))))
          (below (string-join (delq nil (list seed template)) "\n\n")))

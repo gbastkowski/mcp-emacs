@@ -344,6 +344,13 @@
   (it "spells bold and inline code the org way"
     (check (agent-backend-org-prose "Use **bold** and `code`.")
            "Use *bold* and ~code~."))
+  (it "turns a Markdown table header separator into an Org rule"
+    (check (agent-backend-org-prose
+            "| File | Purpose |\n| :--- | ---: |\n| `config.json` | Defaults |")
+           "| File | Purpose |\n|---+---|\n| ~config.json~ | Defaults |"))
+  (it "leaves a table inside a literal block unchanged"
+    (check (agent-backend-org-prose "```\n| File |\n| --- |\n```")
+           "#+begin_example\n| File |\n| --- |\n#+end_example"))
   (it "renders empty input as the empty string"
     (check (agent-backend-org-prose "") "")))
 
