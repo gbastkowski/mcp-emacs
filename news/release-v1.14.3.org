@@ -1,0 +1,5 @@
+* Release v1.14.3
+
+- Conversation tables use native Org separators, and selected tables
+  export as GitHub Markdown tables with their links and inline code
+  intact. (#142)
