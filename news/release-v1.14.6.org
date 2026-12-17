@@ -1,0 +1,7 @@
+* Release v1.14.6
+
+- New GTD tools let agents capture to your inbox, list tasks with Org
+  match syntax, show the day's or week's agenda, change keywords,
+  priorities, tags and dates, refile, clock in and out, and summarise
+  a weekly review. They follow your Org configuration and save a file
+  only when it had no unsaved edits.
