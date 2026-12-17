@@ -1,0 +1,8 @@
+* Release v1.14.5
+
+- Run Oh My OpenAgent (OmO Native) sessions inside Emacs with
+  ~M-x omo-client-open~. Replies stream into the same Org conversation
+  as the other clients, and OmO's questions and permission requests open
+  the shared answer menu. Use ~M-x omo-client-resume~ to reattach to a
+  session the daemon holds. Closing the buffer detaches Emacs without
+  stopping the session or the daemon. (#134)
