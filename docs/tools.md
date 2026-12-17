@@ -56,6 +56,36 @@ See the [README](../README.md) for install and quickstart.
 | `get_current_task_at_point` | Get the current Org task at point                                 |
 | `toggle_org_todo`           | Toggle the TODO keyword (or set a specific state) on the current Org heading |
 
+## GTD
+
+These tools work across your `org-agenda-files` and follow your Org
+configuration: TODO keywords, `org-refile-targets` and `org-stuck-projects`.
+
+| Tool                 | Description                                                                 |
+|----------------------|-----------------------------------------------------------------------------|
+| `org_capture`        | Add a TODO (or plain) entry, with optional body and tags, to the inbox      |
+| `org_list_tasks`     | List tasks, filtered with Org match syntax such as `@home/NEXT` or `/WAIT`  |
+| `org_agenda`         | Show the day's or week's agenda as Emacs renders it                         |
+| `org_update_task`    | Change a task's keyword, priority, tags, SCHEDULED or DEADLINE              |
+| `org_refile_targets` | List the refile targets                                                     |
+| `org_refile`         | Move a task below a refile target                                           |
+| `org_clock_in`       | Start the clock on a task                                                   |
+| `org_clock_out`      | Stop the clock and report the time                                          |
+| `org_weekly_review`  | Inbox items, stuck projects, overdue and waiting items, next actions per context |
+
+A task is named by its file and heading text. Listings include each task's line
+number; pass it when several headings have the same text.
+
+Captures go to `org-default-notes-file` unless `mcp-emacs-gtd-inbox-file` is
+set. The review treats agenda files whose name matches `mcp-emacs-gtd-inbox-regexp`
+(default `inbox`) as inboxes, `mcp-emacs-gtd-next-keywords` (default `NEXT`) as
+next actions and `mcp-emacs-gtd-waiting-keywords` (default `WAIT`, `WAITING`) as
+waiting-for items.
+
+Changes are saved only if the file had no unsaved edits before, so your own
+unsaved work is never written along with them; set `mcp-emacs-gtd-save` to nil
+to never save. Keyword changes record timestamps but never open a note prompt.
+
 ## Environment and escape hatch
 
 | Tool             | Description                                                        |

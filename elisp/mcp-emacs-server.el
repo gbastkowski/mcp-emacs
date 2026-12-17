@@ -52,6 +52,7 @@
 
 (require 'mcp-emacs)
 (require 'mcp-emacs-report)
+(require 'mcp-emacs-gtd)
 (require 'agent-permission)
 (require 'web-server)
 (require 'json)
@@ -92,6 +93,11 @@ rather than `null' (an empty alist would)."
 (defun mcp-emacs-server--prop (type description)
   "Build a JSON schema property of TYPE with DESCRIPTION."
   (mcp-emacs-server--obj "type" type "description" description))
+
+(defun mcp-emacs-server--strings (description)
+  "Build a JSON schema property for a list of strings with DESCRIPTION."
+  (mcp-emacs-server--obj "type" "array" "items" (mcp-emacs-server--obj "type" "string")
+                         "description" description))
 
 (defun mcp-emacs-server--position-prop (which)
   "Build the schema for a WHICH (\"start\"/\"end\") line/column position object."
@@ -476,6 +482,102 @@ rather than `null' (an empty alist would)."
                      (alist-get 'path args)
                      (alist-get 'token args)
                      (alist-get 'timeout args))))
+   (list :name "org_capture"
+         :description "Capture an item into the Org inbox (org-default-notes-file unless mcp-emacs-gtd-inbox-file is set) as a new top-level TODO entry."
+         :schema (mcp-emacs-server--obj
+                  "type" "object"
+                  "properties" (mcp-emacs-server--obj
+                                "title" (mcp-emacs-server--prop "string" "Heading text of the new entry")
+                                "body" (mcp-emacs-server--prop "string" "Optional text below the heading")
+                                "keyword" (mcp-emacs-server--prop "string" "TODO keyword; defaults to TODO, empty for a plain note")
+                                "tags" (mcp-emacs-server--strings "Tags for the entry")
+                                "file" (mcp-emacs-server--prop "string" "Capture into this Org file instead of the inbox"))
+                  "required" (vector "title"))
+         :handler (lambda (args)
+                    (mcp-emacs-gtd-capture (alist-get 'title args) (alist-get 'body args)
+                                           (alist-get 'keyword args)
+                                           (append (alist-get 'tags args) nil)
+                                           (alist-get 'file args))))
+   (list :name "org_list_tasks"
+         :description "List Org tasks across the agenda files (or one file), with file, line, keyword, priority, heading, tags, schedule, deadline and outline path. MATCH uses Org tags/property match syntax, e.g. \"@home/NEXT\", \"/WAIT\", \"+project-someday/!\". Without MATCH, lists all open tasks."
+         :schema (mcp-emacs-server--obj
+                  "type" "object"
+                  "properties" (mcp-emacs-server--obj
+                                "match" (mcp-emacs-server--prop "string" "Org match string")
+                                "file" (mcp-emacs-server--prop "string" "Limit to this Org file")
+                                "include_done" (mcp-emacs-server--prop "boolean" "Without MATCH, also list finished tasks")))
+         :handler (lambda (args)
+                    (mcp-emacs-gtd-list-tasks (alist-get 'match args) (alist-get 'file args)
+                                              (eq (alist-get 'include_done args) t))))
+   (list :name "org_agenda"
+         :description "Show the Org agenda (scheduled items, deadlines, overdue tasks) for a day or a week, as Emacs renders it."
+         :schema (mcp-emacs-server--obj
+                  "type" "object"
+                  "properties" (mcp-emacs-server--obj
+                                "span" (mcp-emacs-server--obj "type" "string" "enum" (vector "day" "week")
+                                                              "description" "Length of the agenda; default day")
+                                "date" (mcp-emacs-server--prop "string" "First day as YYYY-MM-DD; default today")))
+         :handler (lambda (args)
+                    (mcp-emacs-gtd-agenda (alist-get 'span args) (alist-get 'date args))))
+   (list :name "org_update_task"
+         :description "Change an Org task found by file and heading text (pass line from org_list_tasks when headings repeat): TODO keyword, priority, tags, SCHEDULED or DEADLINE. Empty priority, scheduled or deadline removes it. Dates accept Org syntax such as 2026-12-20, +1w or \"fri 10:00\"."
+         :schema (mcp-emacs-server--obj
+                  "type" "object"
+                  "properties" (mcp-emacs-server--obj
+                                "file" (mcp-emacs-server--prop "string" "Org file containing the task")
+                                "heading" (mcp-emacs-server--prop "string" "Heading text without keyword, priority or tags")
+                                "line" (mcp-emacs-server--prop "integer" "Line of the heading, to pick among duplicates")
+                                "keyword" (mcp-emacs-server--prop "string" "New TODO keyword; empty removes it")
+                                "priority" (mcp-emacs-server--prop "string" "Priority letter such as A; empty removes it")
+                                "tags" (mcp-emacs-server--strings "Replace all tags with these")
+                                "add_tags" (mcp-emacs-server--strings "Tags to add")
+                                "remove_tags" (mcp-emacs-server--strings "Tags to remove")
+                                "scheduled" (mcp-emacs-server--prop "string" "New SCHEDULED date; empty removes it")
+                                "deadline" (mcp-emacs-server--prop "string" "New DEADLINE date; empty removes it"))
+                  "required" (vector "file" "heading"))
+         :handler (lambda (args)
+                    (mcp-emacs-gtd-update (alist-get 'file args) (alist-get 'heading args)
+                                          (alist-get 'line args) args)))
+   (list :name "org_refile_targets"
+         :description "List the refile targets from org-refile-targets, optionally filtered by a substring."
+         :schema (mcp-emacs-server--obj
+                  "type" "object"
+                  "properties" (mcp-emacs-server--obj
+                                "query" (mcp-emacs-server--prop "string" "Only targets containing this text")))
+         :handler (lambda (args) (mcp-emacs-gtd-refile-targets (alist-get 'query args))))
+   (list :name "org_refile"
+         :description "Move an Org task, found by file and heading text, below a target named as org_refile_targets lists it."
+         :schema (mcp-emacs-server--obj
+                  "type" "object"
+                  "properties" (mcp-emacs-server--obj
+                                "file" (mcp-emacs-server--prop "string" "Org file containing the task")
+                                "heading" (mcp-emacs-server--prop "string" "Heading text of the task")
+                                "line" (mcp-emacs-server--prop "integer" "Line of the heading, to pick among duplicates")
+                                "target" (mcp-emacs-server--prop "string" "Refile target name"))
+                  "required" (vector "file" "heading" "target"))
+         :handler (lambda (args)
+                    (mcp-emacs-gtd-refile (alist-get 'file args) (alist-get 'heading args)
+                                          (alist-get 'target args) (alist-get 'line args))))
+   (list :name "org_clock_in"
+         :description "Start the Org clock on a task found by file and heading text. Use get_current_clocked_task to see the running clock."
+         :schema (mcp-emacs-server--obj
+                  "type" "object"
+                  "properties" (mcp-emacs-server--obj
+                                "file" (mcp-emacs-server--prop "string" "Org file containing the task")
+                                "heading" (mcp-emacs-server--prop "string" "Heading text of the task")
+                                "line" (mcp-emacs-server--prop "integer" "Line of the heading, to pick among duplicates"))
+                  "required" (vector "file" "heading"))
+         :handler (lambda (args)
+                    (mcp-emacs-gtd-clock-in (alist-get 'file args) (alist-get 'heading args)
+                                            (alist-get 'line args))))
+   (list :name "org_clock_out"
+         :description "Stop the running Org clock and report the task and the time clocked."
+         :schema (mcp-emacs-server--no-args)
+         :handler (lambda (_args) (mcp-emacs-gtd-clock-out)))
+   (list :name "org_weekly_review"
+         :description "Summarise the agenda files for a GTD weekly review: unprocessed inbox items, stuck projects (per org-stuck-projects), overdue tasks, waiting-for items and next actions per @context."
+         :schema (mcp-emacs-server--no-args)
+         :handler (lambda (_args) (mcp-emacs-gtd-review)))
    (list :name "report_tooling_issue"
          :description "File a bug report or feature request about mcp-emacs itself: the MCP server's tools or a plugin skill, as a GitHub issue on gbastkowski/mcp-emacs. Use this when a tool or skill from this tooling misbehaves or is missing a feature. Not for issues in arbitrary project repositories."
          :schema (mcp-emacs-server--obj
