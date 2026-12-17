@@ -15,7 +15,7 @@ It started as an MCP server and grew into a small toolkit. See
 | Part                   | What it gives you                                                                                                                | Docs                               |
 |------------------------|----------------------------------------------------------------------------------------------------------------------------------|------------------------------------|
 | **MCP server**         | 40+ tools letting any MCP client read and edit your live Emacs: buffers, selection, xref, tree-sitter, diagnostics, project, Org | [docs/tools.md](docs/tools.md)     |
-| **Agent clients**      | Run Claude Code or opencode *inside* Emacs — terminal-free in a normal buffer, or as a TUI — plus diff review of native edits    | [docs/clients.md](docs/clients.md) |
+| **Agent clients**      | Run Claude Code, opencode or OmO *inside* Emacs — terminal-free in a normal buffer, or as a TUI — plus diff review of native edits | [docs/clients.md](docs/clients.md) |
 | **orgspec**            | An org-native spec workflow: describe a change, implement it, fold it into an accumulating source of truth                       | [docs/orgspec.md](docs/orgspec.md) |
 | **Claude Code plugin** | Ships the MCP server, five skills, and a slash command as an installable plugin                                                  | [PLUGIN.md](PLUGIN.md)             |
 

@@ -85,6 +85,12 @@
      :mode opencode-client-mode
      :regexp "\\`\\*opencode:\\(.+\\)\\*\\'"
      :project-in-name nil
+     :state agent-session-overview--backend-state)
+    (omo
+     :label "omo"
+     :mode omo-client-mode
+     :regexp "\\`\\*omo:\\(.+\\)\\*\\'"
+     :project-in-name nil
      :state agent-session-overview--backend-state))
   "How each backend's session buffers are recognised and read.
 Each entry is (SYMBOL :label LABEL :mode MODE :regexp RE
@@ -265,7 +271,7 @@ keeps the binding where the muscle memory expects it."
            (mcp-emacs-run-quit buffer)
          (when-let* ((process (get-buffer-process buffer)))
            (delete-process process))))
-      ('opencode
+      ((or 'opencode 'omo)
        (with-current-buffer buffer
          (agent-backend-quit agent-backend--instance)))
       (_
@@ -372,6 +378,7 @@ needs arranging."
         (princ "  claude    working / idle / finished -- it publishes turn events\n")
         (princ "  eat       live / dead -- a terminal, with no turn events\n")
         (princ "  opencode  working / idle / finished -- V2 execution events\n")
+        (princ "  omo       working / idle / finished -- daemon agent events\n")
         (princ "\nWorking/idle is never guessed from output activity: that would\n")
         (princ "read a long model think as idle and a spinner as work.\n"))
       (when-let* ((window (get-buffer-window

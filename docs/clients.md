@@ -1,6 +1,6 @@
 # Agent clients and runners
 
-Four ways to run a coding agent from inside Emacs. They share one event
+Five ways to run a coding agent from inside Emacs. They share one event
 vocabulary and one keymap, so which one is driving is mostly an implementation
 detail from the user's side.
 
@@ -8,10 +8,11 @@ detail from the user's side.
 |---|---|---|
 | Claude client | `elisp/claude-client.el` | Terminal-free Claude Code: headless CLI, rendered into a normal buffer |
 | opencode client | `elisp/opencode-client.el` | Native client for [opencode](https://opencode.ai)'s local HTTP API |
+| OmO client | `elisp/omo-client.el` | Native client for [Oh My OpenAgent](https://github.com/code-yeongyu/oh-my-openagent)'s shared daemon |
 | Claude runner | `elisp/mcp-emacs-run.el` | The Claude Code TUI in an `eat` terminal buffer |
 | IDE + remote | `elisp/mcp-emacs-ide.el`, `-remote.el` | Diff review for Claude's native edits, plus an Org transcript |
 
-The shared layer under the two conversation clients is
+The shared layer under the conversation clients is
 [`elisp/agent-backend.el`](#shared-agent-backend), and
 [`agent-session-overview.el`](#session-overview) lists what every backend is
 doing in one buffer.
@@ -36,9 +37,9 @@ M-x agent-session-overview
 
 | Column | |
 |---|---|
-| Backend | `claude`, `eat`, or `opencode` |
-| Project | from the buffer name, or its `default-directory` for opencode |
-| Session | project:number, or the title for opencode |
+| Backend | `claude`, `eat`, `opencode`, or `omo` |
+| Project | from the buffer name, or its `default-directory` for opencode and OmO |
+| Session | project:number, or the title for opencode and OmO |
 | State | see below |
 
 Keys: `RET` visit, `k` quit the session, `i` interrupt its turn, `g` refresh,
@@ -325,6 +326,43 @@ With OpenCode V2 installed, `bin/test-emacs.sh test/opencode-client-v2-live.el`
 starts a disposable server with separate storage and credentials and connects only
 to the test Emacs MCP port. It makes **no model calls** and never uses your managed
 service, provider keys, or production MCP connections.
+
+## OmO client
+
+`M-x omo-client-open` starts an [Oh My OpenAgent](https://github.com/code-yeongyu/oh-my-openagent)
+(OmO Native) session for the current project and opens the prompt composer.
+`M-x omo-client-resume` attaches to a session the daemon already holds, and
+`M-x omo-client-compose` writes the next prompt from any buffer in the project,
+seeded from the active region. Set `agent-backend-preference` to `omo` to make
+`agent-backend-start` use it.
+
+The client talks to OmO's shared daemon over its Unix socket, so it needs no
+terminal and no helper process. It finds the agent directory with
+`omo config agent-dir --json` (or `omo-client-agent-directory`), runs
+`omo daemon run` when no daemon is listening (`omo-client-start-daemon`), and
+proves its identity with the key the daemon publishes there. It refuses key
+records that other users could read.
+
+In the conversation:
+
+- `C-c C-c` composes a prompt. A prompt sent while a turn is running waits as a
+  `:queued:` heading and runs after it; with a prefix argument it steers the
+  running turn instead.
+- `C-c C-k` stops the running turn.
+- Prompts are Org headings marked `:running:`, `:done:`, `:failed:` or
+  `:cancelled:`. Tool calls are folded under `Tools`, with the first
+  `omo-client-tool-result-lines` lines of each result; the reply stays visible
+  under `Response`.
+- Permission requests and questions open the shared answer menu. Answer them
+  there, or in another client attached to the same session.
+
+Sessions are opened with `retain_on_disconnect`, so killing the buffer or
+`C-c C-q` only detaches Emacs. The session, its running turn, and the daemon
+keep going, and other clients stay attached. Resume reloads its history.
+
+Not supported yet: background-agent listings, one-shot `agent-backend-query`,
+model selection, and sessions the daemon no longer holds (reopen those from an
+OmO terminal first).
 
 ## Claude runner (terminal)
 

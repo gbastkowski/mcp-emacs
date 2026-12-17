@@ -1147,6 +1147,7 @@ because input goes through the prompt composer."
 (declare-function mcp-emacs-popup-show "mcp-emacs-run" (content &optional kind))
 (declare-function opencode-client-create-session "opencode-client" (&optional title))
 (declare-function opencode-client-open "opencode-client" ())
+(declare-function omo-client-open "omo-client" ())
 (declare-function claude-client-start "claude-client" (prompt &optional resume-id))
 (declare-function claude-client-open "claude-client" ())
 (declare-function claude-client-open-another "claude-client" ())
@@ -1155,21 +1156,22 @@ because input goes through the prompt composer."
 
 (defcustom agent-backend-preference 'auto
   "Which backend `agent-backend-start' should pick.
-`opencode' and `claude' force that backend.  `auto' probes: it starts
-opencode when its server is reachable, otherwise Claude.  Set this
-per machine when only one backend is usable -- for example `opencode'
-on a machine without a Claude subscription, where the CLI is installed
-but every request would fail at auth time."
-  :type '(choice (const opencode) (const claude) (const auto))
+`opencode', `claude' and `omo' force that backend.  `auto' probes: it
+starts opencode when its server is reachable, otherwise Claude; it never
+picks OmO.  Set this per machine when only one backend is usable -- for
+example `opencode' on a machine without a Claude subscription, where the
+CLI is installed but every request would fail at auth time."
+  :type '(choice (const opencode) (const claude) (const omo) (const auto))
   :group 'agent-backend)
 
 (defun agent-backend-prefer-opencode-p ()
   "Return non-nil when `agent-backend-start' should use opencode.
 Honours `agent-backend-preference': explicit `opencode' always, `claude'
-never, `auto' when opencode's shared server (or a fixed-port one) answers."
+and `omo' never, `auto' when opencode's shared server (or a fixed-port
+one) answers."
   (pcase agent-backend-preference
     ('opencode t)
-    ('claude nil)
+    ((or 'claude 'omo) nil)
     ('auto (and (require 'opencode-client nil t)
                 (or (opencode-client--discover)
                     (opencode-client--health))))))
@@ -1177,18 +1179,22 @@ never, `auto' when opencode's shared server (or a fixed-port one) answers."
 ;;;###autoload
 (defun agent-backend-start ()
   "Start the preferred backend for this machine.
-Dispatch to the opencode or Claude client according to
+Dispatch to the opencode, Claude or OmO client according to
 `agent-backend-preference' -- the per-machine signal, since which CLI
 is *usable* cannot be probed reliably (a binary can exist while every
 request fails, e.g. no subscription).  Falls back to Claude when
 opencode is not reachable under `auto'."
   (interactive)
-  (if (agent-backend-prefer-opencode-p)
-      (require 'opencode-client nil t)
-    (require 'claude-client nil t))
-  (if (agent-backend-prefer-opencode-p)
-      (opencode-client-open)
-    (claude-client-open)))
+  (cond
+   ((eq agent-backend-preference 'omo)
+    (require 'omo-client)
+    (omo-client-open))
+   ((agent-backend-prefer-opencode-p)
+    (require 'opencode-client nil t)
+    (opencode-client-open))
+   (t
+    (require 'claude-client nil t)
+    (claude-client-open))))
 
 ;;;###autoload
 (defun agent-backend-start-another ()
@@ -1203,12 +1209,16 @@ buffer.  A running agent is joined, not restarted -- restarting is what
 `agent-session-overview-mode-map', so another agent can start while one
 is working (issue #85)."
   (interactive)
-  (if (agent-backend-prefer-opencode-p)
-      (require 'opencode-client nil t)
-    (require 'claude-client nil t))
-  (if (agent-backend-prefer-opencode-p)
-      (opencode-client-create-session)
-    (claude-client-open-another)))
+  (cond
+   ((eq agent-backend-preference 'omo)
+    (require 'omo-client)
+    (omo-client-open))
+   ((agent-backend-prefer-opencode-p)
+    (require 'opencode-client nil t)
+    (opencode-client-create-session))
+   (t
+    (require 'claude-client nil t)
+    (claude-client-open-another))))
 
 (provide 'agent-backend)
 ;;; agent-backend.el ends here
