@@ -105,10 +105,11 @@ and its context carry across turns.
   conversation, falling back to any live one, and starts a conversation when
   there is none. With `C-u`, pick from the live conversations.
 
-In the conversation buffer: `s` send, `i` interrupt, `n` add note, `r` resume,
-`g` start, `k` quit, `TAB` expand the tool result under point.
+In the conversation buffer: `C-c C-s` send, `C-c C-i` interrupt,
+`C-c C-r` resume, `C-c C-q` quit, `C-c C-h` help, and `TAB` expand the
+tool result under point.
 
-**Writing a prompt.** `g` and `s` open a composition buffer rather than
+**Writing a prompt.** `C-c C-s` opens a composition buffer rather than
 reading from the minibuffer, so a prompt can be multiline, edited, and pasted
 into. `C-c C-c` sends it, `C-c C-k` discards it, and `M-p`/`M-n` walk back
 through prompts sent this session. Under evil, `ZZ` and `ZQ` send and discard
@@ -138,6 +139,11 @@ the section heading to show its calls. `Response` is a sibling, so folding
 tools leaves the reply visible. Fenced code in model replies becomes Org
 source blocks with per-language highlighting.
 
+The conversation buffer is editable for formatting and copying. Edits affect
+only the displayed buffer, not the agent's session, and are overwritten when
+the conversation is re-rendered (including during streaming). Copy or save
+your edits elsewhere before the next update.
+
 Tool results are bounded to `claude-client-tool-result-lines` (default 6),
 because a `git diff` or a whole-file `Read` otherwise dumps its entire payload
 and buries the prose — which defeats facing the two separately. Tool *input*
@@ -148,10 +154,10 @@ Lines that are a bare field label with no value — the dozen `labels:` /
 `assignees:` rows `gh issue view` answers with — are dropped outright. Set the
 option to `nil` to show every line.
 
-**Input.** `s` sends a prompt. While a turn is running, each additional prompt
+**Input.** `C-c C-s` sends a prompt. While a turn is running, each additional prompt
 gets its own `:queued:` heading and runs in order in the same session. The
 heading becomes `:running:`, then `:done:`, `:failed:`, or `:cancelled:`.
-Replies appear under the prompt they answer. Use `i` to interrupt the active
+Replies appear under the prompt they answer. Use `C-c C-i` to interrupt the active
 turn. Explicit notes still use the separate note queue, bounded by
 `claude-client-max-pending-notes` (default 20).
 
@@ -244,8 +250,9 @@ standalone endpoint, configure `opencode-client-host`, `-port`, and optional
   from Emacs. Ordinary prompts appear immediately as `:queued:`; OpenCode
   delivery changes the heading to `:running:`, and execution events settle it.
   Replies appear under the delivered prompt, above prompts still in the queue.
-- **`?`** toggles the available session keybindings, including the shared backend
-  keys and TAB tool expansion. This also works in Evil normal/motion states.
+- **`C-c C-h`** toggles the available session keybindings, including the shared
+  backend keys and TAB tool expansion. In Evil normal/motion states, `?` also
+  toggles help.
   Press `?` or `q` in the help window to close only the help, not the session.
 
 **Ask about a selection.** Select text in any buffer, then run

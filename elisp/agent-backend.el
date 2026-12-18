@@ -987,7 +987,6 @@ what you mean."
 
 (defvar agent-backend-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "q") #'quit-window)
     (define-key map (kbd "C-c C-s") #'agent-backend-input-command)
     (define-key map (kbd "C-c C-i") #'agent-backend-interrupt-command)
     (define-key map (kbd "C-c C-q") #'agent-backend-quit-command)
@@ -996,8 +995,6 @@ what you mean."
   "Keymap for `agent-backend-mode'.
 The shared, C-c-prefixed vocabulary; per-backend extra keys stay in the
 derived mode maps (claude-client-mode-map, opencode-client-mode-map).
-`q' is bound here because the mode no longer descends from
-`special-mode', which used to supply it (issue #127).
 
 There is deliberately no note key: `C-c C-s' takes whatever you have to
 say whether or not a turn is running, so a second key that differed only
@@ -1132,10 +1129,9 @@ untouched."
   "Major mode for a conversation buffer driven by an `agent-backend'.
 The backend instance lives in the buffer-local `agent-backend--instance'.
 The buffer is an org buffer so a turn is an outline (prompt, tool calls,
-results) and model prose fontifies and folds as org; it stays read-only
-because input goes through the prompt composer."
+results) and model prose fontifies and folds as org.  Use the prompt
+composer to send input; editing this buffer does not change the session."
   (setq-local truncate-lines nil)
-  (setq-local buffer-read-only t)
   ;; Keep the state before full-width layouts such as doom-modeline.
   (agent-backend--install-turn-mode-line))
 

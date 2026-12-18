@@ -315,10 +315,14 @@
           (agent-backend-mode)
           (it "derives from `org-mode'"
             (check (derived-mode-p 'org-mode) 'org-mode))
-          (it "stays read-only for the human"
-            (check buffer-read-only t))
-          (it "binds `q' here, since `special-mode' no longer supplies it"
-            (check (lookup-key agent-backend-mode-map (kbd "q")) 'quit-window)))
+          (it "allows editing the conversation"
+            (insert "* heading\noriginal")
+            (search-backward "original")
+            (delete-region (point) (point-max))
+            (insert "edited")
+            (check (buffer-string) "* heading\nedited"))
+          (it "leaves `q' available for typing"
+            (check (lookup-key agent-backend-mode-map (kbd "q")) nil)))
       (kill-buffer buf))))
 
 (describe "agent-backend-org-prose"

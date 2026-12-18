@@ -2000,20 +2000,16 @@ count (issue #76)."
   "Name of the buffer `claude-client-help' writes to.")
 
 (defconst claude-client--help
-  '(("s"       "say something: sends, or carries into the next turn")
-    ("i"       "interrupt the turn, keeping the session")
-    ("r"       "resume a past session here")
-    ("A"       "start another conversation, leaving this one working")
+  '(("C-c C-s" "say something: sends, or carries into the next turn")
+    ("C-c C-i" "interrupt the turn, keeping the session")
+    ("C-c C-a" "start another conversation, leaving this one working")
     ("TAB"     "expand the tool result at point, else fold the org outline")
-    ("?"       "toggle this help")
+    ("C-c C-h" "toggle this help")
     ("C-c C-q" "kill the CLI process for this buffer")
     ("C-c C-r" "resume, by session id")
     ("C-c C-w" "rewind: continue this conversation from an earlier turn")
-    ("C-c C-p" "show the effective permission allowlist and where each rule lives")
-    ("q"       "bury the conversation"))
-  "The bindings, as (KEY DESCRIPTION).
-The destructive pair is spelled `C-c'-prefixed on purpose: `k' and `g'
-stay evil motions here, see `claude-client--evil-keys'.")
+    ("C-c C-p" "show the effective permission allowlist and where each rule lives"))
+  "The bindings, as (KEY DESCRIPTION).")
 
 (defun claude-client--display-help (buffer _alist)
   "Display help BUFFER in a plain window split from the conversation.
@@ -2035,9 +2031,8 @@ and squeeze the conversation out."
 ;;;###autoload
 (defun claude-client-help ()
   "Toggle the help describing what you can do from this conversation.
-Showing it again when it is already up closes it: `?' is how the help is
-dismissed as well as summoned, so reading the bindings never leaves a
-window behind to clean up by hand."
+Showing it again when it is already up closes it, so reading the bindings
+never leaves a window behind to clean up by hand."
   (interactive)
   (if-let* ((window (get-buffer-window claude-client--help-buffer-name)))
       ;; Delete the window rather than `quit-window': the help window is one
@@ -2057,13 +2052,12 @@ window behind to clean up by hand."
         (princ "Claude conversation\n\n")
         (dolist (binding claude-client--help)
           (princ (format "  %-8s %s\n" (car binding) (cadr binding))))
-        (princ "\n`s' is the only input key: idle it sends, mid-turn it carries the\n")
-        (princ "text into the next turn.  It never interrupts -- `i' does that, and\n")
-        (princ "`i' then `s' is how you redirect the model now.\n")
-        (princ "\nOne process per conversation, kept alive across turns, so `s'\n")
+        (princ "\n`C-c C-s' sends input or carries it into the next turn.\n")
+        (princ "`C-c C-i' interrupts when you need to redirect the model.\n")
+        (princ "In Evil normal/motion state, s, i, r, A and ? remain shortcuts.\n")
+        (princ "\nOne process per conversation, kept alive across turns, so input\n")
         (princ "continues the same session with its context.  If the process is\n")
-        (princ "gone, `r' picks the session up where it stopped; `g' would start\n")
-        (princ "a new one and erase this log.\n"))
+        (princ "gone, `C-c C-r' picks the session up where it stopped.\n"))
       (when-let* ((window (get-buffer-window claude-client--help-buffer-name)))
         (fit-window-to-buffer window)))))
 
@@ -2071,22 +2065,13 @@ window behind to clean up by hand."
 
 (defvar claude-client-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "g") #'claude-client-open)
-    (define-key map (kbd "k") #'claude-client-quit)
-    (define-key map (kbd "s") #'claude-client-send-prompt)
-    (define-key map (kbd "r") #'claude-client-resume)
-    (define-key map (kbd "i") #'claude-client-interrupt)
-    (define-key map (kbd "A") #'agent-backend-start-another)
-    (define-key map (kbd "?") #'claude-client-help)
     (define-key map (kbd "TAB") #'claude-client-tab)
+    (define-key map (kbd "C-c C-a") #'agent-backend-start-another)
+    (define-key map (kbd "C-c C-h") #'claude-client-help)
     (define-key map (kbd "C-c C-p") #'claude-client-show-allowlist)
     (define-key map (kbd "C-c C-w") #'claude-client-rewind)
     map)
-  "Keymap for `claude-client-mode'.
-The single-letter keys are only reachable in plain Emacs; under evil they
-are shadowed by the normal-state map, so `claude-client--setup-evil'
-re-registers them.  The evil-safe `C-c'-prefixed vocabulary lives in
-`agent-backend-mode-map' and works either way.")
+  "Keymap for `claude-client-mode'.")
 
 (defconst claude-client--evil-keys
   '(("s" . claude-client-send-prompt)
@@ -2097,15 +2082,7 @@ re-registers them.  The evil-safe `C-c'-prefixed vocabulary lives in
     ;; Not single-letter, but evil's motion state does claim TAB
     ;; (`evil-jump-forward'), so it needs re-registering the same way.
     ("TAB" . claude-client-tab))
-  "The single-letter bindings to re-register with evil.
-Deliberately a subset of `claude-client-mode-map': `k' and `g' are left
-to evil.  Both are vim motions (`evil-previous-line', the `gg' prefix)
-and both had destructive commands behind them here -- `k' killed the CLI
-process and `g' erased the log and started a new session -- so moving the
-cursor up in a conversation silently ended it, and `gg' was dead because
-`g' consumed the prefix.  Under evil they stay motions; the commands are
-still reachable as `C-c C-q' and `C-c C-r' (see `agent-backend-mode-map')
-and are listed by `?'.")
+  "Bindings for Evil normal and motion states.")
 
 (declare-function evil-define-key* "evil-core"
                   (state keymap key def &rest bindings))
@@ -2113,7 +2090,7 @@ and are listed by `?'.")
 (defun claude-client--setup-evil ()
   "Bind `claude-client--evil-keys' in evil's normal and motion states.
 Evil's state maps take precedence over a major mode's own keymap, so
-without this every single-letter binding above is dead in a Doom-style
+without this the normal-state bindings are shadowed in a Doom-style
 config -- `s' runs `evil-snipe-s', `k' moves the cursor up.  Evil is not
 a dependency of this package (it must work in plain Emacs), so this is
 called from an `evil-mode' load hook and is a no-op when evil is absent."
