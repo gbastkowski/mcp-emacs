@@ -397,8 +397,8 @@
           (check opencode-called nil))))))
 
 (describe "agent-backend-start-another keymap exposure"
-  (it "binds A in `claude-client-mode-map'"
-    (check (lookup-key claude-client-mode-map (kbd "A"))
+  (it "binds C-c C-a in `claude-client-mode-map'"
+    (check (lookup-key claude-client-mode-map (kbd "C-c C-a"))
            'agent-backend-start-another))
   (it "binds n in `agent-session-overview-mode-map'"
     (check (lookup-key agent-session-overview-mode-map (kbd "n"))
