@@ -382,15 +382,15 @@ records."
               (check-that (string-match-p "claude-opus-5" text)))))
       (kill-buffer buf))))
 
-;; The buffer is read-only for the human but still writable by the renderer.
 (describe "claude-client-mode"
   (let ((buf (claude-test--buffer)))
     (unwind-protect
         (with-current-buffer buf
           (it "derives from `org-mode'"
             (check (derived-mode-p 'org-mode) 'org-mode))
-          (it "leaves the conversation read-only for the human"
-            (check buffer-read-only t)))
+          (it "allows editing the conversation"
+            (insert "edited")
+            (check (buffer-string) "edited")))
       (kill-buffer buf))))
 
 ;;;; Prettified rendering
@@ -1810,45 +1810,16 @@ ROOT-FN supplies the project root; ON-DELETE, when given, replaces
   (let ((buf (claude-test--buffer)))
     (unwind-protect
         (with-current-buffer buf
-          (it "binds `s' to compose the next turn"
-            (check (lookup-key claude-client-mode-map (kbd "s"))
-                   'claude-client-send-prompt))
-          ;; `n' is gone: it differed from `s' only mid-turn, and there `s'
-          ;; was a dead end that errored telling you to press `n' (issue #69).
+          (it "leaves ordinary letters available for editing"
+            (dolist (key '("s" "r" "i" "A" "g" "k" "?" "q"))
+              (check (lookup-key claude-client-mode-map (kbd key)) nil key)))
+          (it "types ordinary characters without invoking conversation commands"
+            (save-window-excursion
+              (switch-to-buffer buf)
+              (execute-kbd-macro "sriAgk?q")
+              (check (buffer-string) "sriAgk?q")))
           (it "leaves `n' unbound, since `s' now takes input either way"
             (check (lookup-key claude-client-mode-map (kbd "n")) nil))
-          ;; The evil table must stay in step with the keymap, since the two
-          ;; are bound from separate places.
-          (it "keeps the evil table in step with the keymap, bound from separate places"
-            (check (sort (mapcar (lambda (c)
-                                   (format "%s=%s" (car c)
-                                           (lookup-key claude-client-mode-map (kbd (car c)))))
-                                 claude-client--evil-keys)
-                         #'string<)
-                   (sort (mapcar (lambda (c) (format "%s=%s" (car c) (cdr c)))
-                                 claude-client--evil-keys)
-                         #'string<)))
-          ;; ...and the other direction, which the check above cannot see: it
-          ;; iterates `claude-client--evil-keys', so a key added to the keymap
-          ;; and forgotten in the table passes it silently.  That is not
-          ;; hypothetical -- `A' shipped that way (issue #85), and under evil
-          ;; `A' is `evil-append-line', so the new command was simply dead in
-          ;; a Doom config.
-          ;;
-          ;; The keys are listed rather than discovered by `map-keymap':
-          ;; walking picks up whatever the mode inherits, which is not this
-          ;; module's to re-register, so the list has to be maintained
-          ;; alongside the keymap.  A new single-letter binding means a line
-          ;; here too -- which is the point, since forgetting one is the bug.
-          (it "re-registers every letter key in the keymap, or exempts it on purpose"
-            (let ((exempt '("k" "g"))   ; left to evil on purpose, pinned below
-                  missing)
-              (dolist (key '("s" "r" "i" "A" "g" "k"))
-                (when (and (commandp (lookup-key claude-client-mode-map (kbd key)))
-                           (not (member key exempt))
-                           (not (assoc key claude-client--evil-keys)))
-                  (push key missing)))
-              (check (sort missing #'string<) nil)))
           ;; `k' and `g' are left to evil on purpose: both are motions
           ;; (`evil-previous-line', the `gg' prefix) and both sit in front of a
           ;; destructive command here, so re-registering them made moving the
@@ -1859,8 +1830,8 @@ ROOT-FN supplies the project root; ON-DELETE, when given, replaces
           (it "leaves `g' to evil, which needs it for the `gg' prefix"
             (check (and (assoc "g" claude-client--evil-keys) t) nil))
           ;; ...while the commands stay reachable, evil or not.
-          (it "binds `?' to help"
-            (check (lookup-key claude-client-mode-map (kbd "?"))
+          (it "binds C-c C-h to help"
+            (check (lookup-key claude-client-mode-map (kbd "C-c C-h"))
                    'claude-client-help))
           (it "binds C-c C-q to quit"
             (check (lookup-key agent-backend-mode-map (kbd "C-c C-q"))

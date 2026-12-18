@@ -315,10 +315,14 @@
           (agent-backend-mode)
           (it "derives from `org-mode'"
             (check (derived-mode-p 'org-mode) 'org-mode))
-          (it "stays read-only for the human"
-            (check buffer-read-only t))
-          (it "binds `q' here, since `special-mode' no longer supplies it"
-            (check (lookup-key agent-backend-mode-map (kbd "q")) 'quit-window)))
+          (it "allows editing the conversation"
+            (insert "* heading\noriginal")
+            (search-backward "original")
+            (delete-region (point) (point-max))
+            (insert "edited")
+            (check (buffer-string) "* heading\nedited"))
+          (it "leaves `q' available for typing"
+            (check (lookup-key agent-backend-mode-map (kbd "q")) nil)))
       (kill-buffer buf))))
 
 (describe "agent-backend-org-prose"
@@ -393,8 +397,8 @@
           (check opencode-called nil))))))
 
 (describe "agent-backend-start-another keymap exposure"
-  (it "binds A in `claude-client-mode-map'"
-    (check (lookup-key claude-client-mode-map (kbd "A"))
+  (it "binds C-c C-a in `claude-client-mode-map'"
+    (check (lookup-key claude-client-mode-map (kbd "C-c C-a"))
            'agent-backend-start-another))
   (it "binds n in `agent-session-overview-mode-map'"
     (check (lookup-key agent-session-overview-mode-map (kbd "n"))

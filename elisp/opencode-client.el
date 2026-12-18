@@ -508,9 +508,8 @@ several projects can run their own opencode server in parallel."
 (defun opencode-client-open ()
   "Create a session and open a prompt composition for it.
 Mirrors `claude-client-open': a bare `opencode-client-create-session'
-lands you in an empty, read-only conversation buffer with no obvious way
-to type.  This shows the conversation and opens its prompt buffer right
-away, so you start typing instead of facing a dead buffer."
+lands you in an empty conversation buffer.  This shows the conversation
+and opens its prompt buffer right away."
   (interactive)
   (opencode-client-create-session)
   (let ((buffer (window-buffer (selected-window))))
@@ -1884,7 +1883,7 @@ A form already open is left alone; no unkeyed free-form reply is sent."
   '(("C-c C-c" "compose/send a prompt; with a prefix argument, steer")
     ("C-c C-k" "interrupt remote work, keeping the session")
     ("TAB" "expand the tool at point, else fold the org outline")
-    ("?" "toggle this help")
+    ("C-c C-h" "toggle this help")
     ("C-c C-s" "send input; queue it when a turn is already running")
     ("C-c C-i" "interrupt remote work (shared backend binding)")
     ("C-c C-q" "disconnect this view; remote work keeps running")
@@ -1920,8 +1919,7 @@ the human dismisses its help.  Reuse an existing help window."
           (princ (format "  %-10s %s\n" (car binding) (cadr binding))))
         (princ "\nInput normally queues; steering is explicit.\n")
         (princ "Disconnecting is not an interrupt: stop remote work first if needed.\n")
-        (princ "\nPlain Emacs also has g (minibuffer prompt) and q (bury conversation).\n")
-        (princ "Evil keeps its usual g/q behaviour in the conversation.\n")
+        (princ "\nIn Evil normal/motion state, ? also toggles this help.\n")
         (princ "\nM-x opencode-client-open starts another conversation.\n")
         (princ "M-x opencode-client-switch-session selects an existing one.\n")
         (princ "\nPress ? or q in this help window to close only the help.\n"))
@@ -1941,7 +1939,7 @@ the human dismisses its help.  Reuse an existing help window."
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c C-c") #'opencode-client-compose)
     (define-key map (kbd "C-c C-k") #'opencode-client-interrupt)
-    (define-key map (kbd "g")       #'opencode-client-send-prompt)
+    (define-key map (kbd "C-c C-h") #'opencode-client-help)
     map)
   "Keymap for `opencode-client-mode'.")
 
@@ -1949,7 +1947,6 @@ the human dismisses its help.  Reuse an existing help window."
 
 (defun opencode-client--install-help-key ()
   "Bind session help, including Evil states where ? otherwise searches backward."
-  (define-key opencode-client-mode-map (kbd "?") #'opencode-client-help)
   (when (fboundp 'evil-define-key*)
     (evil-define-key* '(normal motion) opencode-client-mode-map
                       (kbd "?") #'opencode-client-help)))
