@@ -769,6 +769,15 @@ records."
     (check (substring-no-properties
             (claude-client--render-event '(:kind prompt :text "one\ntwo")))
            "\n* >>> one two"))
+  (it "splits a blank-line prompt into a headline and a paragraph"
+    (check (substring-no-properties
+            (claude-client--render-event '(:kind prompt :text "Add feature\n\nLorem ipsum")))
+           "\n* Add feature\nLorem ipsum"))
+  (it "puts the status on the headline of a split prompt"
+    (check (substring-no-properties
+            (claude-client--render-event
+             '(:kind prompt :text "Add feature\n\nLorem" :status "queued")))
+           "\n* Add feature :queued:\nLorem"))
   (let ((buf (claude-test--buffer)))
     (unwind-protect
         (with-current-buffer buf

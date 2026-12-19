@@ -1022,6 +1022,21 @@ Newlines and runs of whitespace collapse to single spaces: a heading is
 one line, and a prompt pasted from a terminal often is not."
   (string-trim (replace-regexp-in-string "[ \t\n\r]+" " " (or text ""))))
 
+(defun agent-backend-prompt-split (text)
+  "Split prompt TEXT into a heading and an optional body paragraph.
+A blank line after the first line makes that line the heading and the rest
+the body, so a multi-paragraph prompt reads as a headline with its details
+under it.  Without a blank line the whole text is the heading, as before.
+Returns (HEADING . BODY); BODY is nil when there is none.  Body lines that
+start with `*' are indented so they cannot open a headline of their own."
+  (let ((text (string-trim (or text ""))))
+    (if (string-match "\n[ \t]*\n" text)
+        (let ((body (string-trim (substring text (match-end 0)))))
+          (cons (agent-backend-org-heading (substring text 0 (match-beginning 0)))
+                (and (not (string-empty-p body))
+                     (replace-regexp-in-string "^\\*" " *" body))))
+      (cons (agent-backend-org-heading text) nil))))
+
 (defun agent-backend--org-language (info)
   "Return the org babel language named by fence INFO, or nil."
   (when (and info (not (string-empty-p info)))

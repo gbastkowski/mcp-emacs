@@ -364,6 +364,22 @@
   (it "renders empty input as the empty string"
     (check (agent-backend-org-heading nil) "")))
 
+(describe "agent-backend-prompt-split"
+  (it "splits a blank-line prompt into its first line and the rest"
+    (check (agent-backend-prompt-split "Add feature\n\nLorem ipsum\nmore")
+           '("Add feature" . "Lorem ipsum\nmore")))
+  (it "keeps a prompt without a blank line whole as the heading"
+    (check (agent-backend-prompt-split "one\ntwo")
+           '("one two" . nil)))
+  (it "treats a trailing blank line as no body"
+    (check (agent-backend-prompt-split "one\n\n  ")
+           '("one" . nil)))
+  (it "indents body lines that would open a headline"
+    (check (agent-backend-prompt-split "head\n\n* not a headline\nplain")
+           '("head" . " * not a headline\nplain")))
+  (it "renders empty input as an empty heading"
+    (check (agent-backend-prompt-split nil) '("" . nil))))
+
 ;; `agent-backend-start-another' shares the preference dispatch with
 ;; `agent-backend-start', but issue #85's point is that it must never
 ;; reuse the conversation it is invoked from: opencode already opens a
