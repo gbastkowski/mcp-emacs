@@ -1,0 +1,58 @@
+#+TITLE: issue-148
+#+PROPERTY: TRACKER
+#+PROPERTY: ISSUE
+
+* Intent
+A prompt typed as one line, a blank line, then more text is rendered in the
+Claude conversation buffer as a single long heading line.  Gunnar asked for
+the first line to become the org headline and the rest to sit underneath it
+as a paragraph, so the chat outline reads at a glance (issue #148, answered
+in the issue thread: an org headline, and a prompt without a blank line keeps
+today's rendering).
+
+* Scope
+In scope:
+- Claude conversation buffer rendering of prompt events (~claude-client--render-event~).
+- A small splitter in ~agent-backend.el~ that the renderer uses.
+
+Out of scope:
+- The omo and opencode conversation buffers (they render prompts in their own
+  insert paths); they keep today's single-line heading.
+- Changing what is sent to the agent: the prompt text is unchanged.
+
+* Approach
+- Add ~agent-backend-prompt-split~: when the trimmed text contains a blank line,
+  the text before the first blank line (whitespace-collapsed) is the heading and
+  the rest (trimmed) is the body; otherwise the whole text is the heading.
+- Body lines beginning with ~*~ are indented by one space so they cannot open a
+  headline inside the turn.
+- In ~claude-client--render-event~, a split prompt renders as ~* <first line>~
+  (no ~>>>~ marker), the status suffix stays on the heading line, and the body
+  follows on the next lines.  A prompt without a blank line renders exactly as
+  before, ~* >>> <text>~.
+
+* Tasks
+- [X] Add ~agent-backend-prompt-split~ to ~elisp/agent-backend.el~
+- [X] Render split prompts in ~claude-client--render-event~ (prompt case)
+- [X] Tests: split heading/body, no-blank-line unchanged, status on heading, body star-escape
+- [X] Validate the change with orgspec (spec.sh validate) -- local, Emacs 28.2: PROBLEMS: nil
+- [ ] Verify on akiko: compile + full suite green
+
+* Delta
+** Multi-paragraph prompts open a headline with a body                :ADDED:
+:PROPERTIES:
+:AREA: claude-client
+:END:
+The Claude conversation buffer SHALL render a prompt whose first line is
+followed by a blank line as a level-1 headline carrying the first line, with
+the remaining text as a paragraph under that headline.  A prompt without a
+blank line SHALL render as it does today.
+*** Split prompt
+- WHEN a prompt has a first line, a blank line, then more text
+- THEN its first line is the level-1 headline and the rest is the paragraph under it
+*** Single-paragraph prompt
+- WHEN a prompt has no blank line
+- THEN it renders as ~* >>> <text>~ on one line, as before
+*** Body star lines are not headlines
+- WHEN a body line of a split prompt starts with ~*~
+- THEN it is indented so that it does not open a headline

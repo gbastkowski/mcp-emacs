@@ -25,6 +25,12 @@
 
 (with-tool-view
   (describe "tool call previews"
+    (it "allows editing rendered conversation text"
+      (opencode-client--render)
+      (goto-char (point-max))
+      (insert "edited")
+      (check-that (string-suffix-p "edited" (buffer-string)))
+      (delete-region (- (point) 6) (point)))
     (it "shows the command and working directory without needing expansion"
       (opencode-client--render)
       (check-that (string-match-p "command: git status --short" (buffer-string)))

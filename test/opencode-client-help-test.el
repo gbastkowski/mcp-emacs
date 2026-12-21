@@ -20,8 +20,11 @@
          (when (buffer-live-p conversation) (kill-buffer conversation))))))
 
 (describe "OpenCode session help keys"
-  (it "binds ? without changing the existing input and tool expansion keys"
-    (check (lookup-key opencode-client-mode-map (kbd "?")) #'opencode-client-help)
+  (it "binds help without changing the existing input and tool expansion keys"
+    (check (lookup-key opencode-client-mode-map (kbd "C-c C-h")) #'opencode-client-help)
+    (check (lookup-key opencode-client-mode-map (kbd "?")) nil)
+    (check (lookup-key opencode-client-mode-map (kbd "g")) nil)
+    (check (lookup-key opencode-client-mode-map (kbd "q")) nil)
     (check (lookup-key opencode-client-mode-map (kbd "C-c C-c")) #'opencode-client-compose)
     (check (lookup-key opencode-client-mode-map (kbd "TAB")) #'opencode-client-toggle-or-fold))
   (it "overrides backward search in Evil normal and motion states"
@@ -35,13 +38,16 @@
 
 (with-opencode-help-view
   (describe "OpenCode help contents"
+    (it "types ordinary characters in the conversation"
+      (execute-kbd-macro "g?q")
+      (check (buffer-string) "g?q"))
     (it "opens help in a separate window without hiding the conversation"
       (opencode-client-help)
       (check-that (get-buffer-window opencode-client--help-buffer-name))
       (check-that (get-buffer-window conversation)))
     (it "shows tool expansion, prompt, interrupt, resume and disconnect controls"
       (with-current-buffer opencode-client--help-buffer-name
-        (dolist (key '("TAB" "C-c C-c" "C-c C-k" "C-c C-r" "C-c C-q" "?"))
+        (dolist (key '("TAB" "C-c C-c" "C-c C-k" "C-c C-r" "C-c C-q" "C-c C-h"))
           (check-that (string-match-p (regexp-quote key) (buffer-string)) key))))
     (it "explains that disconnecting does not stop remote work"
       (with-current-buffer opencode-client--help-buffer-name

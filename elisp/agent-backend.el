@@ -987,7 +987,6 @@ what you mean."
 
 (defvar agent-backend-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "q") #'quit-window)
     (define-key map (kbd "C-c C-s") #'agent-backend-input-command)
     (define-key map (kbd "C-c C-i") #'agent-backend-interrupt-command)
     (define-key map (kbd "C-c C-q") #'agent-backend-quit-command)
@@ -996,8 +995,6 @@ what you mean."
   "Keymap for `agent-backend-mode'.
 The shared, C-c-prefixed vocabulary; per-backend extra keys stay in the
 derived mode maps (claude-client-mode-map, opencode-client-mode-map).
-`q' is bound here because the mode no longer descends from
-`special-mode', which used to supply it (issue #127).
 
 There is deliberately no note key: `C-c C-s' takes whatever you have to
 say whether or not a turn is running, so a second key that differed only
@@ -1024,6 +1021,21 @@ mid-turn was a distinction to make rather than a choice worth having
 Newlines and runs of whitespace collapse to single spaces: a heading is
 one line, and a prompt pasted from a terminal often is not."
   (string-trim (replace-regexp-in-string "[ \t\n\r]+" " " (or text ""))))
+
+(defun agent-backend-prompt-split (text)
+  "Split prompt TEXT into a heading and an optional body paragraph.
+A blank line after the first line makes that line the heading and the rest
+the body, so a multi-paragraph prompt reads as a headline with its details
+under it.  Without a blank line the whole text is the heading, as before.
+Returns (HEADING . BODY); BODY is nil when there is none.  Body lines that
+start with `*' are indented so they cannot open a headline of their own."
+  (let ((text (string-trim (or text ""))))
+    (if (string-match "\n[ \t]*\n" text)
+        (let ((body (string-trim (substring text (match-end 0)))))
+          (cons (agent-backend-org-heading (substring text 0 (match-beginning 0)))
+                (and (not (string-empty-p body))
+                     (replace-regexp-in-string "^\\*" " *" body))))
+      (cons (agent-backend-org-heading text) nil))))
 
 (defun agent-backend--org-language (info)
   "Return the org babel language named by fence INFO, or nil."
@@ -1151,10 +1163,9 @@ Tools section so its fold survives re-rendering."
   "Major mode for a conversation buffer driven by an `agent-backend'.
 The backend instance lives in the buffer-local `agent-backend--instance'.
 The buffer is an org buffer so a turn is an outline (prompt, tool calls,
-results) and model prose fontifies and folds as org; it stays read-only
-because input goes through the prompt composer."
+results) and model prose fontifies and folds as org.  Use the prompt
+composer to send input; editing this buffer does not change the session."
   (setq-local truncate-lines nil)
-  (setq-local buffer-read-only t)
   ;; Keep the state before full-width layouts such as doom-modeline.
   (agent-backend--install-turn-mode-line))
 
