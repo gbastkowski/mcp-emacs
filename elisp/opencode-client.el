@@ -636,19 +636,29 @@ text part; an assistant message contributes its `content' items
               (role . "user")
               (text . ,(or (alist-get 'text msg) ""))))
     ;; assistant (and other content-bearing) messages carry a `content' array
-    (cl-loop for item in (alist-get 'content msg)
-             for ordinal from 0 collect
-       (let ((item (copy-tree item)))
-         (setf (alist-get 'id item)
-               (opencode-client--part-id mid ordinal (alist-get 'id item)))
-         (if (equal (alist-get 'type item) "tool")
-           ;; renderer reads the `tool' key; history uses `name'.
-           (cons (cons 'tool (alist-get 'name item)) item)
-           item)))))
+    (let ((counts (list (cons "text" 0) (cons "reasoning" 0))))
+      (mapcar
+       (lambda (item)
+         (let* ((item (copy-tree item))
+                (kind (alist-get 'type item))
+                (count (assoc kind counts)))
+           (setf (alist-get 'id item)
+                 (opencode-client--part-id mid kind (and count (cdr count))
+                                           (unless count (alist-get 'id item))))
+           (when count (setcdr count (1+ (cdr count))))
+           (if (equal kind "tool")
+               ;; renderer reads the `tool' key; history uses `name'.
+               (cons (cons 'tool (alist-get 'name item)) item)
+             item)))
+       (alist-get 'content msg)))))
 
-(defun opencode-client--part-id (message ordinal &optional tool-id)
-  "Return a stable render ID for MESSAGE's ORDINAL or TOOL-ID."
-  (format "%s:%s" message (or tool-id ordinal)))
+(defun opencode-client--part-id (message kind ordinal &optional tool-id)
+  "Return a stable render ID for MESSAGE's tool TOOL-ID or KIND part ORDINAL.
+OpenCode numbers text and reasoning parts separately, so the kind is
+part of the ID; history and live events then name a part the same way."
+  (if tool-id
+      (format "%s:%s" message tool-id)
+    (format "%s:%s:%s" message kind ordinal)))
 
 (defun opencode-client--put-part (backend message id part)
   "Upsert PART at ID in BACKEND's MESSAGE without duplicating ordering."
@@ -798,10 +808,15 @@ numbers.  Never use one global sequence to discard transient deltas."
     ((or "session.text.started" "session.text.delta" "session.text.ended"
          "session.reasoning.started" "session.reasoning.delta" "session.reasoning.ended")
      (let* ((mid (alist-get 'assistantMessageID data))
-            (pid (opencode-client--part-id mid (alist-get 'ordinal data)))
+            (pid (opencode-client--part-id
+                  mid (if (string-prefix-p "session.text." type) "text" "reasoning")
+                  (alist-get 'ordinal data)))
             (part (or (gethash pid (oref backend parts))
-                      `((id . ,pid) (type . ,(if (string-prefix-p "session.text." type)
-                                                "text" "reasoning")) (text . "")))))
+                      ;; Fresh conses: `setf' below edits this alist in place.
+                      (list (cons 'id pid)
+                            (cons 'type (if (string-prefix-p "session.text." type)
+                                            "text" "reasoning"))
+                            (cons 'text "")))))
        (setf (alist-get 'text part)
              (if (string-suffix-p ".delta" type)
                  (concat (alist-get 'text part) (alist-get 'delta data))
@@ -812,8 +827,8 @@ numbers.  Never use one global sequence to discard transient deltas."
        (agent-backend-render backend)))
     ((or "session.tool.input.started" "session.tool.called" "session.tool.success" "session.tool.failed")
      (let* ((mid (alist-get 'assistantMessageID data))
-            (pid (opencode-client--part-id mid nil (alist-get 'id data)))
-            (part (or (gethash pid (oref backend parts)) `((id . ,pid) (type . "tool"))))
+            (pid (opencode-client--part-id mid "tool" nil (alist-get 'id data)))
+            (part (or (gethash pid (oref backend parts)) (list (cons 'id pid) (cons 'type "tool"))))
             (time (copy-tree (alist-get 'time part)))
             (created (alist-get 'created event)))
        (when (numberp created)
