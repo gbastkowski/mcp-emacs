@@ -500,5 +500,20 @@
                      "read.*\n\\(.*\n\\)*.*grep.*\n\\(.*\n\\)*.*patch\\(.*\n\\)*\\*\\* Response\nChecked.\nMoved the tests."
                      text))))))
 
+(with-v2-client
+  (describe "multi-paragraph prompts"
+    (it "renders a blank-line prompt as a headline with its paragraph below"
+      (opencode-client--put-part backend "u" "u:text"
+                                 '((type . "text") (role . "user")
+                                   (text . "Split main.rs\n\nKeep the CLI unchanged.")))
+      (opencode-client--render)
+      (check-that (string-match-p "^\\* Split main\\.rs\nKeep the CLI unchanged\\.$"
+                                  (buffer-string))))
+    (it "keeps the status tag on the headline"
+      (puthash "u" 'done (oref backend prompt-status))
+      (opencode-client--render)
+      (check-that (string-match-p "^\\* Split main\\.rs :done:\nKeep the CLI unchanged\\.$"
+                                  (buffer-string))))))
+
 (test-helper-summary)
 ;;; opencode-client-sse-test.el ends here

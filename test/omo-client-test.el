@@ -108,6 +108,10 @@
     (it "ignores records for other sessions"
       (omo-client--handle backend '((type . "agent_start") (sessionId . "rpc-2")))
       (check (agent-backend-turn-state backend) 'idle))
+    (it "renders a blank-line prompt as a headline with its paragraph below"
+      (oset backend messages '(((role . "user") (content . "Split main.rs\n\nKeep the CLI."))))
+      (omo-client--render)
+      (check-that (string-match-p "^\\* Split main\\.rs\nKeep the CLI\\.$" (buffer-string))))
     (it "keeps one Tools and one Response section across several model steps"
       (oset backend messages
             '(((role . "user") (content . "Move tests"))

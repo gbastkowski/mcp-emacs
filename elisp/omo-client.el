@@ -586,13 +586,11 @@ BACKEND supplies live tool executions."
          do (pcase (alist-get 'role message)
               ("user"
                (flush)
-               (let ((status (omo-client--status backend messages index)))
-                 (insert (propertize
-                          (concat "\n* "
-                                  (agent-backend-org-heading
-                                   (omo-client--text (alist-get 'content message))))
-                          'face 'omo-client-prompt-face)
-                         (if status (format " :%s:" status) "") "\n")))
+               (insert (agent-backend-render-prompt
+                        (omo-client--text (alist-get 'content message))
+                        (omo-client--status backend messages index)
+                        'omo-client-prompt-face)
+                       "\n"))
               ("assistant"
                (dolist (block (and (listp (alist-get 'content message))
                                    (alist-get 'content message)))
@@ -613,9 +611,7 @@ BACKEND supplies live tool executions."
                        response)))))
         (flush))
       (dolist (text (oref backend queued))
-        (insert (propertize (concat "\n* " (agent-backend-org-heading text))
-                            'face 'omo-client-prompt-face)
-                " :queued:\n"))
+        (insert (agent-backend-render-prompt text 'queued 'omo-client-prompt-face) "\n"))
       (agent-backend--align-tables)
       (agent-backend--fold-tool-groups open-groups)
       (goto-char (point-min))
