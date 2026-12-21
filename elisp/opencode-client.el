@@ -636,19 +636,29 @@ text part; an assistant message contributes its `content' items
               (role . "user")
               (text . ,(or (alist-get 'text msg) ""))))
     ;; assistant (and other content-bearing) messages carry a `content' array
-    (cl-loop for item in (alist-get 'content msg)
-             for ordinal from 0 collect
-       (let ((item (copy-tree item)))
-         (setf (alist-get 'id item)
-               (opencode-client--part-id mid ordinal (alist-get 'id item)))
-         (if (equal (alist-get 'type item) "tool")
-           ;; renderer reads the `tool' key; history uses `name'.
-           (cons (cons 'tool (alist-get 'name item)) item)
-           item)))))
+    (let ((counts (list (cons "text" 0) (cons "reasoning" 0))))
+      (mapcar
+       (lambda (item)
+         (let* ((item (copy-tree item))
+                (kind (alist-get 'type item))
+                (count (assoc kind counts)))
+           (setf (alist-get 'id item)
+                 (opencode-client--part-id mid kind (and count (cdr count))
+                                           (unless count (alist-get 'id item))))
+           (when count (setcdr count (1+ (cdr count))))
+           (if (equal kind "tool")
+               ;; renderer reads the `tool' key; history uses `name'.
+               (cons (cons 'tool (alist-get 'name item)) item)
+             item)))
+       (alist-get 'content msg)))))
 
-(defun opencode-client--part-id (message ordinal &optional tool-id)
-  "Return a stable render ID for MESSAGE's ORDINAL or TOOL-ID."
-  (format "%s:%s" message (or tool-id ordinal)))
+(defun opencode-client--part-id (message kind ordinal &optional tool-id)
+  "Return a stable render ID for MESSAGE's tool TOOL-ID or KIND part ORDINAL.
+OpenCode numbers text and reasoning parts separately, so the kind is
+part of the ID; history and live events then name a part the same way."
+  (if tool-id
+      (format "%s:%s" message tool-id)
+    (format "%s:%s:%s" message kind ordinal)))
 
 (defun opencode-client--put-part (backend message id part)
   "Upsert PART at ID in BACKEND's MESSAGE without duplicating ordering."
@@ -682,17 +692,27 @@ text part; an assistant message contributes its `content' items
     (oset backend active-prompt id)
     (puthash id 'running (oref backend prompt-status))))
 
+(defun opencode-client--settle-running (backend status)
+  "Give every prompt BACKEND still shows as running the final STATUS.
+With STATUS nil, settle from history instead: a prompt something
+followed is done, and the last one has an unknown outcome."
+  (let ((statuses (oref backend prompt-status))
+        (last (car (last (oref backend messages)))))
+    (maphash (lambda (id value)
+               (when (eq value 'running)
+                 (puthash id (or status (if (equal id last) 'unknown 'done)) statuses)))
+             statuses)))
+
 (defun opencode-client--reconcile-inbox (backend inbox)
   "Refresh pending entries from INBOX without duplicating delivered prompts."
   (let* ((statuses (oref backend prompt-status))
          (last-prompt
           (seq-find (lambda (id)
                       (member (format "%s:text" id) (gethash id (oref backend message-parts))))
-                    (reverse (oref backend messages))))
-         (active (oref backend active-prompt)))
-    (when (and active (eq (oref backend turn-state) 'idle))
-      ;; We lost the terminal event, so history alone cannot confirm the outcome.
-      (puthash active 'unknown statuses)
+                    (reverse (oref backend messages)))))
+    (when (eq (oref backend turn-state) 'idle)
+      ;; We lost the terminal event, so settle from history.
+      (opencode-client--settle-running backend nil)
       (oset backend active-prompt nil))
     (dolist (entry (oref backend pending-input))
       (when (eq (gethash (car entry) statuses) 'queued)
@@ -758,14 +778,14 @@ numbers.  Never use one global sequence to discard transient deltas."
     ((or "session.execution.succeeded" "session.execution.failed" "session.execution.interrupted")
      (oset backend turn-state 'idle)
      (oset backend turn-started nil)
-     (when-let* ((id (oref backend active-prompt)))
-       (puthash id (pcase type
-                     ("session.execution.failed" 'failed)
-                     ("session.execution.interrupted" 'cancelled)
-                     (_ 'done))
-                (oref backend prompt-status))
-       (oset backend active-prompt nil)
-       (agent-backend-render backend))
+     ;; One execution can take several queued prompts, so settle them all.
+     (opencode-client--settle-running
+      backend (pcase type
+                ("session.execution.failed" 'failed)
+                ("session.execution.interrupted" 'cancelled)
+                (_ 'done)))
+     (oset backend active-prompt nil)
+     (agent-backend-render backend)
      (when (equal type "session.execution.failed")
        (agent-backend--publish buffer (list :kind 'error :text (opencode-client--error-text data))))
      (agent-backend--publish
@@ -788,10 +808,15 @@ numbers.  Never use one global sequence to discard transient deltas."
     ((or "session.text.started" "session.text.delta" "session.text.ended"
          "session.reasoning.started" "session.reasoning.delta" "session.reasoning.ended")
      (let* ((mid (alist-get 'assistantMessageID data))
-            (pid (opencode-client--part-id mid (alist-get 'ordinal data)))
+            (pid (opencode-client--part-id
+                  mid (if (string-prefix-p "session.text." type) "text" "reasoning")
+                  (alist-get 'ordinal data)))
             (part (or (gethash pid (oref backend parts))
-                      `((id . ,pid) (type . ,(if (string-prefix-p "session.text." type)
-                                                "text" "reasoning")) (text . "")))))
+                      ;; Fresh conses: `setf' below edits this alist in place.
+                      (list (cons 'id pid)
+                            (cons 'type (if (string-prefix-p "session.text." type)
+                                            "text" "reasoning"))
+                            (cons 'text "")))))
        (setf (alist-get 'text part)
              (if (string-suffix-p ".delta" type)
                  (concat (alist-get 'text part) (alist-get 'delta data))
@@ -802,8 +827,8 @@ numbers.  Never use one global sequence to discard transient deltas."
        (agent-backend-render backend)))
     ((or "session.tool.input.started" "session.tool.called" "session.tool.success" "session.tool.failed")
      (let* ((mid (alist-get 'assistantMessageID data))
-            (pid (opencode-client--part-id mid nil (alist-get 'id data)))
-            (part (or (gethash pid (oref backend parts)) `((id . ,pid) (type . "tool"))))
+            (pid (opencode-client--part-id mid "tool" nil (alist-get 'id data)))
+            (part (or (gethash pid (oref backend parts)) (list (cons 'id pid) (cons 'type "tool"))))
             (time (copy-tree (alist-get 'time part)))
             (created (alist-get 'created event)))
        (when (numberp created)

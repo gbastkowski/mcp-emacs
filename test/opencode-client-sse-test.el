@@ -158,10 +158,10 @@
       (it "handles CRLF and UTF-8 split across arbitrary byte chunks"
         (dotimes (i (length wire))
           (opencode-client--stream-filter buffer nil (substring wire i (1+ i))))
-        (check (alist-get 'text (gethash "msg:0" (oref backend parts))) "héllo 🌍"))
+        (check (alist-get 'text (gethash "msg:text:0" (oref backend parts))) "héllo 🌍"))
       (it "suppresses duplicate event IDs without dropping transient deltas"
         (opencode-client--stream-filter buffer nil (encode-coding-string (concat "data: " delta "\n\n") 'utf-8))
-        (check (alist-get 'text (gethash "msg:0" (oref backend parts))) "héllo 🌍"))
+        (check (alist-get 'text (gethash "msg:text:0" (oref backend parts))) "héllo 🌍"))
       (it "ignores comments and malformed frames without killing the subscriber"
         (opencode-client--stream-filter buffer nil ": heartbeat\n\ndata: invalid\n\n")
         (check (hash-table-count (oref backend parts)) 1))
@@ -172,7 +172,7 @@
           (check (hash-table-count (oref backend permissions)) 0)))
       (it "overwrites streamed text with the authoritative ended text"
         (v2-emit buffer "session.text.ended" '((assistantMessageID . "msg") (ordinal . 0) (text . "Final")))
-        (check (alist-get 'text (gethash "msg:0" (oref backend parts))) "Final")))))
+        (check (alist-get 'text (gethash "msg:text:0" (oref backend parts))) "Final")))))
 
 (with-v2-client
   (describe "V2 execution and tool events"
@@ -213,7 +213,7 @@
       (describe "V2 history projection"
         (it "assigns stable ordinals to history text parts without IDs"
           (opencode-client--seed-history backend)
-          (check (gethash "msg" (oref backend message-parts)) '("msg:0" "msg:1" "msg:tool1")))
+          (check (gethash "msg" (oref backend message-parts)) '("msg:text:0" "msg:reasoning:0" "msg:tool1")))
         (it "replaces, rather than appends, history on repeated recovery"
           (opencode-client--seed-history backend)
           (check (oref backend messages) '("user" "msg"))
@@ -499,6 +499,52 @@
         (check-that (string-match-p
                      "read.*\n\\(.*\n\\)*.*grep.*\n\\(.*\n\\)*.*patch\\(.*\n\\)*\\*\\* Response\nChecked.\nMoved the tests."
                      text))))))
+
+(with-v2-client
+  (describe "reasoning and text in one model step"
+    (it "keeps the reply as text when reasoning and text share an ordinal"
+      (opencode-client--put-part backend "u" "u:text"
+                                 '((type . "text") (role . "user") (text . "Summarise")))
+      (v2-emit buffer "session.reasoning.started" '((assistantMessageID . "a") (ordinal . 0)))
+      (v2-emit buffer "session.reasoning.ended" '((assistantMessageID . "a") (ordinal . 0) (text . "")))
+      (v2-emit buffer "session.text.started" '((assistantMessageID . "a") (ordinal . 0)))
+      (v2-emit buffer "session.text.delta" '((assistantMessageID . "a") (ordinal . 0) (delta . "Done.")))
+      (v2-emit buffer "session.text.ended" '((assistantMessageID . "a") (ordinal . 0) (text . "Done.")))
+      (check (alist-get 'type (gethash "a:text:0" (oref backend parts))) "text")
+      (check-that (string-match-p "^\\*\\* Response\nDone\\.$" (buffer-string)))
+      (check (string-search "  · " (buffer-string)) nil))
+    (it "names history parts the same way, so a refresh replaces rather than duplicates"
+      (let ((history '(((id . "u") (type . "user") (text . "Summarise"))
+                       ((id . "a") (type . "assistant")
+                        (content . (((type . "reasoning") (text . ""))
+                                    ((type . "text") (text . "Done."))))))))
+        (cl-letf (((symbol-function 'opencode-client--pages) (lambda (&rest _) (copy-tree history))))
+          (opencode-client--seed-history backend))
+        (opencode-client--render)
+        (check (gethash "a" (oref backend message-parts)) '("a:reasoning:0" "a:text:0"))
+        (check (how-many "^Done\\.$" (point-min) (point-max)) 1)))))
+
+(with-v2-client
+  (describe "several prompts in one execution"
+    (it "settles every delivered prompt when the execution ends"
+      (dolist (id '("first" "second"))
+        (v2-emit buffer "session.inbox.enqueued"
+                 `((inboxID . ,id)
+                   (item . ((type . "user") (payload . ((text . ,(concat id " prompt")))))))))
+      (v2-emit buffer "session.inbox.delivered" '((inboxID . "first")))
+      (v2-emit buffer "session.execution.started" nil)
+      (v2-emit buffer "session.inbox.delivered" '((inboxID . "second")))
+      (v2-emit buffer "session.execution.succeeded" nil)
+      (check (string-match-p ":running:" (buffer-string)) nil)
+      (check-that (string-match-p "first prompt :done:" (buffer-string)))
+      (check-that (string-match-p "second prompt :done:" (buffer-string))))
+    (it "settles prompts from history after a missed execution end"
+      (puthash "first" 'running (oref backend prompt-status))
+      (puthash "second" 'running (oref backend prompt-status))
+      (oset backend turn-state 'idle)
+      (opencode-client--reconcile-inbox backend nil)
+      (check (gethash "first" (oref backend prompt-status)) 'done)
+      (check (gethash "second" (oref backend prompt-status)) 'unknown))))
 
 (with-v2-client
   (describe "multi-paragraph prompts"

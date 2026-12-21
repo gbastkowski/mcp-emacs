@@ -540,6 +540,30 @@ available, otherwise the Claude CLI. It does not open an agent conversation.
 If Git uses a temporary index and omits the commit patch from the message
 buffer, the mode skips the suggestion because it cannot identify that patch.
 
+## Notifications
+
+Turn on `M-x agent-notify-mode` to get a desktop notification when a
+conversation has replied ("Response ready") or asks for a permission or an
+answer. Conversations shown in a focused Emacs frame stay quiet; set
+`agent-notify-when` to `always` to notify regardless. Clicking the
+notification opens the conversation when `terminal-notifier` is installed;
+otherwise macOS notifications come from `osascript`, and other systems use
+D-Bus notifications.
+
+Set `agent-notify-done-sound` and `agent-notify-request-sound` to sound files
+to hear them as well. `agent-notify-sound-command` plays them (`afplay` on
+macOS, `paplay` elsewhere).
+
+```elisp
+(require 'agent-notify)
+(setq agent-notify-done-sound "~/.config/herdr/sounds/done.mp3"
+      agent-notify-request-sound "~/.config/herdr/sounds/request.mp3")
+(agent-notify-mode 1)
+```
+
+The Claude client's permission prompts come from the MCP server rather than
+a conversation, so they don't notify.
+
 ## Shared agent-backend
 
 `elisp/agent-backend.el` is the shared layer behind the two conversation
