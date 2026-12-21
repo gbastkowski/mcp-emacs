@@ -1085,6 +1085,7 @@ away in the org outline.  Each result's rows carry a
                (push entry tools))
               (_ (push entry response))))))
       (flush))
+    (agent-backend--align-tables)
     (agent-backend--fold-tool-groups open-groups)
     (goto-char
      (if at-end

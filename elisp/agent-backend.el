@@ -1163,6 +1163,28 @@ Tools section so its fold survives re-rendering."
     (insert "** Response\n")
     (agent-backend--insert-entries response)))
 
+(declare-function org-table-align "org-table" ())
+(declare-function org-element-at-point "org-element" (&optional pom cached-only))
+(declare-function org-element-type "org-element" (node &optional anonymous))
+(declare-function org-element-property "org-element" (property node &optional dflt force-undefer))
+
+(defun agent-backend--align-tables ()
+  "Align every Org table in the conversation outside literal blocks.
+Model replies arrive with tables unpadded, so columns would not line up."
+  (when (derived-mode-p 'agent-backend-mode)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "^[ \t]*|" nil t)
+        (let ((element (org-element-at-point)))
+          (if (memq (org-element-type element) '(table table-row))
+              (let ((table (if (eq (org-element-type element) 'table)
+                               element
+                             (org-element-property :parent element))))
+                (goto-char (org-element-property :post-affiliated table))
+                (ignore-errors (org-table-align))
+                (goto-char (org-element-property :end (org-element-at-point))))
+            (forward-line 1)))))))
+
 (defun agent-backend--fold-tool-groups (open)
   "Fold rendered tool groups by default, except IDs recorded in OPEN."
   (when (derived-mode-p 'agent-backend-mode)

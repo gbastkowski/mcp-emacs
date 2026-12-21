@@ -369,6 +369,24 @@
   (it "renders empty input as the empty string"
     (check (agent-backend-org-prose "") "")))
 
+(describe "agent-backend--align-tables"
+  (with-temp-buffer
+    (agent-backend-mode)
+    (let ((inhibit-read-only t)
+          (org-hide-emphasis-markers nil))
+      (insert "Intro\n"
+              (agent-backend-org-prose
+               "| Rust | Haskell |\n|---|---|\n| `option.unwrap()` | `fromJust option` |\n")
+              "\n#+begin_example\n| a | bb |\n|-|-|\n#+end_example\n")
+      (agent-backend--align-tables))
+    (it "pads model tables so their columns line up"
+      (let ((rows (seq-filter (lambda (line) (string-prefix-p "|" line))
+                              (split-string (buffer-string) "\n"))))
+        (check (seq-uniq (mapcar #'length (seq-take rows 3))) (list (length (car rows))))
+        (check-that (string-match-p "\\`| Rust +| Haskell +|\\'" (car rows)))))
+    (it "leaves tables inside literal blocks alone"
+      (check-that (string-search "| a | bb |\n|-|-|" (buffer-string))))))
+
 (describe "agent-backend-org-heading"
   (it "collapses a multi-line text into one heading line"
     (check (agent-backend-org-heading "one\ntwo\tthree") "one two three"))
