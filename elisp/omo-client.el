@@ -616,6 +616,7 @@ BACKEND supplies live tool executions."
         (insert (propertize (concat "\n* " (agent-backend-org-heading text))
                             'face 'omo-client-prompt-face)
                 " :queued:\n"))
+      (agent-backend--align-tables)
       (agent-backend--fold-tool-groups open-groups)
       (goto-char (point-min))
       (if at-end

@@ -1295,6 +1295,7 @@ org, so its fenced code blocks fontify and fold (issue #127)."
             (insert (opencode-client--render-prompt
                      (cdr entry) (gethash id (oref backend prompt-status))) "\n")
             (put-text-property start (point) 'opencode-client-part-id (format "%s:text" id)))))
+      (agent-backend--align-tables)
       (agent-backend--fold-tool-groups open-groups)
       (goto-char (if at-end (point-max) (opencode-client--anchor-position anchor)))
       (dolist (view views)
