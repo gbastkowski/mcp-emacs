@@ -385,7 +385,15 @@
         (check (seq-uniq (mapcar #'length (seq-take rows 3))) (list (length (car rows))))
         (check-that (string-match-p "\\`| Rust +| Haskell +|\\'" (car rows)))))
     (it "leaves tables inside literal blocks alone"
-      (check-that (string-search "| a | bb |\n|-|-|" (buffer-string))))))
+      (check-that (string-search "| a | bb |\n|-|-|" (buffer-string)))))
+  (with-temp-buffer
+    (agent-backend-mode)
+    (let ((inhibit-read-only t))
+      (insert "| a | bb |\n|---|\n| ccc | d |\n\ntext\n"))
+    (it "finishes when Org reports table rows rather than tables, as newer Org does"
+      (cl-letf (((symbol-function 'org-element-at-point) (lambda (&rest _) '(table-row nil))))
+        (agent-backend--align-tables))
+      (check (car (split-string (buffer-string) "\n")) "| a   | bb |"))))
 
 (describe "agent-backend-org-heading"
   (it "collapses a multi-line text into one heading line"
