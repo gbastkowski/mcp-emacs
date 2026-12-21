@@ -221,7 +221,7 @@
         (it "keeps rendering compatible with the shared conversation UI"
           (agent-backend-render backend)
           (check (buffer-substring-no-properties (point-min) (point-max))
-                 "\n* >>> Hi\n** Response\nHello\n  · Thinking\n** Tools\n*** [tool: read] completed\n"))
+                 "\n* Hi\n** Response\nHello\n  · Thinking\n** Tools\n*** [tool: read] completed\n"))
         (it "preserves upstream prompt and tool status highlighting"
           (check (get-text-property (point-min) 'face) 'opencode-client-prompt-face)
           (goto-char (point-min))
@@ -465,7 +465,7 @@
                   (item . ((type . "user") (payload . ((text . "queued prompt")))))))
        (v2-emit buffer "session.text.ended"
                 '((assistantMessageID . "answer") (ordinal . 0) (text . "First reply")))
-       (check-that (string-match-p "First reply\n\n\\* >>> queued prompt :queued:"
+       (check-that (string-match-p "First reply\n\n\\* queued prompt :queued:"
                                     (buffer-string)))
        (v2-emit buffer "session.execution.succeeded" nil)
        (check-that (string-match-p "first prompt :done:" (buffer-string)))

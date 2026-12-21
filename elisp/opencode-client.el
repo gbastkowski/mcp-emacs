@@ -1230,7 +1230,7 @@ must stay org's own folding key, which is what the outline is for
 (defun opencode-client--render-prompt (text status)
   "Format prompt TEXT with an observed STATUS as an Org heading."
   (concat (opencode-client--faced
-           (concat "\n* >>> " (agent-backend-org-heading text))
+           (concat "\n* " (agent-backend-org-heading text))
            'opencode-client-prompt-face)
           (when status (format " :%s:" status))))
 

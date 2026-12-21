@@ -1027,7 +1027,7 @@ tests can render a lone event."
     ('prompt
      (concat "\n"
              (claude-client--faced
-              (format "* >>> %s" (agent-backend-org-heading (plist-get event :text)))
+              (format "* %s" (agent-backend-org-heading (plist-get event :text)))
               'claude-client-prompt-face)
              (when-let* ((status (plist-get event :status)))
                (format " :%s:" status))))

@@ -584,7 +584,7 @@ BACKEND supplies live tool executions."
             ("user"
              (let ((status (omo-client--status backend messages index)))
                (insert (propertize
-                        (concat "\n* >>> "
+                        (concat "\n* "
                                 (agent-backend-org-heading
                                  (omo-client--text (alist-get 'content message))))
                         'face 'omo-client-prompt-face)
@@ -616,7 +616,7 @@ BACKEND supplies live tool executions."
                  (setq section 'response))
                (insert (propertize (concat "  !! " failure) 'face 'omo-client-error-face) "\n")))))
       (dolist (text (oref backend queued))
-        (insert (propertize (concat "\n* >>> " (agent-backend-org-heading text))
+        (insert (propertize (concat "\n* " (agent-backend-org-heading text))
                             'face 'omo-client-prompt-face)
                 " :queued:\n"))
       (agent-backend--fold-tool-groups open-groups)

@@ -764,11 +764,11 @@ records."
   (it "the prompt opens a level-1 heading"
     (check (substring-no-properties
             (claude-client--render-event '(:kind prompt :text "do the thing")))
-           "\n* >>> do the thing"))
+           "\n* do the thing"))
   (it "keeps a multi-line prompt on the heading line"
     (check (substring-no-properties
             (claude-client--render-event '(:kind prompt :text "one\ntwo")))
-           "\n* >>> one two"))
+           "\n* one two"))
   (let ((buf (claude-test--buffer)))
     (unwind-protect
         (with-current-buffer buf

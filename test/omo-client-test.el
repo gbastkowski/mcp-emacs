@@ -86,7 +86,7 @@
       (omo-test--emit backend "message_update"
                       'assistantMessageEvent '((type . "text_delta") (contentIndex . 1)
                                                (delta . "Two files.")))
-      (check-that (string-match-p "^\\* >>> List the files :running:$" (buffer-string)))
+      (check-that (string-match-p "^\\* List the files :running:$" (buffer-string)))
       (check-that (string-match-p "^\\*\\* Tools\n\\*\\*\\* \\[tool: bash\\] completed"
                                   (buffer-string)))
       (check-that (string-match-p "→ b.txt" (buffer-string)))
@@ -121,7 +121,7 @@
       (agent-backend-input backend "second")
       (check (alist-get 'streamingBehavior (car sent)) "followUp")
       (omo-test--emit backend "queue_update" 'steering nil 'followUp '("second"))
-      (check-that (string-match-p "^\\* >>> second :queued:$" (buffer-string))))
+      (check-that (string-match-p "^\\* second :queued:$" (buffer-string))))
     (it "steers a running turn when asked to"
       (agent-backend-add-note backend "use the other file")
       (check (alist-get 'streamingBehavior (car sent)) "steer"))
