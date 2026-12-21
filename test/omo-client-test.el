@@ -107,7 +107,22 @@
       (check-that (string-match-p "List the files :done:" (buffer-string))))
     (it "ignores records for other sessions"
       (omo-client--handle backend '((type . "agent_start") (sessionId . "rpc-2")))
-      (check (agent-backend-turn-state backend) 'idle))))
+      (check (agent-backend-turn-state backend) 'idle))
+    (it "keeps one Tools and one Response section across several model steps"
+      (oset backend messages
+            '(((role . "user") (content . "Move tests"))
+              ((role . "assistant")
+               (content . (((type . "toolCall") (id . "c1") (name . "read"))
+                           ((type . "thinking") (thinking . " "))
+                           ((type . "text") (text . "Checked.")))))
+              ((role . "assistant")
+               (content . (((type . "toolCall") (id . "c2") (name . "patch"))
+                           ((type . "text") (text . "Moved the tests.")))))))
+      (omo-client--render)
+      (check (how-many "^\\*\\* Tools$" (point-min) (point-max)) 1)
+      (check (how-many "^\\*\\* Response$" (point-min) (point-max)) 1)
+      (check-that (string-match-p "\\*\\* Response\nChecked.\nMoved the tests."
+                                  (buffer-string))))))
 
 (describe "sending input"
   (omo-test--with-conversation
