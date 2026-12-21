@@ -345,6 +345,17 @@
     (check (agent-backend-org-prose "* not bold\n") " * not bold\n"))
   (it "escapes a line that would open a drawer"
     (check (agent-backend-org-prose ":PROPERTIES:\n") " :PROPERTIES:\n"))
+  (it "spells markdown links as org links"
+    (check (agent-backend-org-prose
+            "Das Ergebnis steht im [Jira-Kommentar zu SQFS02-815](https://ista.atlassian.net/browse/SQFS02-815?focusedCommentId=2799820)")
+           "Das Ergebnis steht im [[https://ista.atlassian.net/browse/SQFS02-815?focusedCommentId=2799820][Jira-Kommentar zu SQFS02-815]]"))
+  (it "keeps inline code in link text and parentheses in the URL"
+    (check (agent-backend-org-prose
+            "[`config.json`](config.json) and [Lisp](https://en.wikipedia.org/wiki/Lisp_(programming_language)).")
+           "[[config.json][~config.json~]] and [[https://en.wikipedia.org/wiki/Lisp_(programming_language)][Lisp]]."))
+  (it "leaves a link inside inline code or a code block unchanged"
+    (check (agent-backend-org-prose "Write `[a](b)` here.\n```\n[a](b)\n```")
+           "Write ~[a](b)~ here.\n#+begin_example\n[a](b)\n#+end_example"))
   (it "spells bold and inline code the org way"
     (check (agent-backend-org-prose "Use **bold** and `code`.")
            "Use *bold* and ~code~."))

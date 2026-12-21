@@ -1043,11 +1043,34 @@ start with `*' are indented so they cannot open a headline of their own."
     (let ((lang (downcase info)))
       (or (cdr (assoc lang agent-backend--src-language-alist)) lang))))
 
+(defconst agent-backend--md-link-regexp
+  "\\[\\([^]\n]+\\)\\](\\([^ ()\n]*\\(?:([^ ()\n]*)[^ ()\n]*\\)*\\))"
+  "A markdown inline link, capturing its text and URL.")
+
+(defun agent-backend--org-links (line)
+  "Return LINE with markdown links spelled as org links.
+Links inside inline code spans are left as they are."
+  (let ((code nil) (start 0))
+    (while (string-match "`[^`\n]+`" line start)
+      (push (cons (match-beginning 0) (match-end 0)) code)
+      (setq start (match-end 0)))
+    (let ((pieces nil) (start 0))
+      (while (string-match agent-backend--md-link-regexp line start)
+        (let ((beg (match-beginning 0)) (end (match-end 0))
+              (text (match-string 1 line)) (url (match-string 2 line)))
+          (push (substring line start beg) pieces)
+          (push (if (seq-some (lambda (span) (and (>= beg (car span)) (< beg (cdr span)))) code)
+                    (substring line beg end)
+                  (format "[[%s][%s]]" url text))
+                pieces)
+          (setq start end)))
+      (apply #'concat (nreverse (cons (substring line start) pieces))))))
+
 (defun agent-backend--org-emphasis (line)
-  "Return LINE with markdown bold and inline code spelled as org.
-Best effort only: italics and links keep their markdown spelling."
+  "Return LINE with markdown links, bold and inline code spelled as org.
+Best effort only: italics keep their markdown spelling."
   (let ((line (replace-regexp-in-string "\\*\\*\\([^ \t\n][^\n]*?\\)\\*\\*"
-                                        "*\\1*" line)))
+                                        "*\\1*" (agent-backend--org-links line))))
     (replace-regexp-in-string "`\\([^`\n]+\\)`" "~\\1~" line)))
 
 (defun agent-backend--org-table-rule (line previous)

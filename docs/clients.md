@@ -281,7 +281,8 @@ launchd agent; configure the **same port and password** on both sides. No random
 port is allocated for launchd.
 
 **Rendering.** Human prompts are top-level Org headings, assistant prose is
-rendered as Org (fenced code becomes source blocks), reasoning is dimmed, and
+rendered as Org (fenced code becomes source blocks, Markdown links become Org
+links), reasoning is dimmed, and
 tool statuses are colour-coded.
 
 Tool calls also show their arguments, result previews, error messages and file
