@@ -500,5 +500,27 @@
                      "read.*\n\\(.*\n\\)*.*grep.*\n\\(.*\n\\)*.*patch\\(.*\n\\)*\\*\\* Response\nChecked.\nMoved the tests."
                      text))))))
 
+(with-v2-client
+  (describe "several prompts in one execution"
+    (it "settles every delivered prompt when the execution ends"
+      (dolist (id '("first" "second"))
+        (v2-emit buffer "session.inbox.enqueued"
+                 `((inboxID . ,id)
+                   (item . ((type . "user") (payload . ((text . ,(concat id " prompt")))))))))
+      (v2-emit buffer "session.inbox.delivered" '((inboxID . "first")))
+      (v2-emit buffer "session.execution.started" nil)
+      (v2-emit buffer "session.inbox.delivered" '((inboxID . "second")))
+      (v2-emit buffer "session.execution.succeeded" nil)
+      (check (string-match-p ":running:" (buffer-string)) nil)
+      (check-that (string-match-p "first prompt :done:" (buffer-string)))
+      (check-that (string-match-p "second prompt :done:" (buffer-string))))
+    (it "settles prompts from history after a missed execution end"
+      (puthash "first" 'running (oref backend prompt-status))
+      (puthash "second" 'running (oref backend prompt-status))
+      (oset backend turn-state 'idle)
+      (opencode-client--reconcile-inbox backend nil)
+      (check (gethash "first" (oref backend prompt-status)) 'done)
+      (check (gethash "second" (oref backend prompt-status)) 'unknown))))
+
 (test-helper-summary)
 ;;; opencode-client-sse-test.el ends here

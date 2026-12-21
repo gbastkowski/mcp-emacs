@@ -682,17 +682,27 @@ text part; an assistant message contributes its `content' items
     (oset backend active-prompt id)
     (puthash id 'running (oref backend prompt-status))))
 
+(defun opencode-client--settle-running (backend status)
+  "Give every prompt BACKEND still shows as running the final STATUS.
+With STATUS nil, settle from history instead: a prompt something
+followed is done, and the last one has an unknown outcome."
+  (let ((statuses (oref backend prompt-status))
+        (last (car (last (oref backend messages)))))
+    (maphash (lambda (id value)
+               (when (eq value 'running)
+                 (puthash id (or status (if (equal id last) 'unknown 'done)) statuses)))
+             statuses)))
+
 (defun opencode-client--reconcile-inbox (backend inbox)
   "Refresh pending entries from INBOX without duplicating delivered prompts."
   (let* ((statuses (oref backend prompt-status))
          (last-prompt
           (seq-find (lambda (id)
                       (member (format "%s:text" id) (gethash id (oref backend message-parts))))
-                    (reverse (oref backend messages))))
-         (active (oref backend active-prompt)))
-    (when (and active (eq (oref backend turn-state) 'idle))
-      ;; We lost the terminal event, so history alone cannot confirm the outcome.
-      (puthash active 'unknown statuses)
+                    (reverse (oref backend messages)))))
+    (when (eq (oref backend turn-state) 'idle)
+      ;; We lost the terminal event, so settle from history.
+      (opencode-client--settle-running backend nil)
       (oset backend active-prompt nil))
     (dolist (entry (oref backend pending-input))
       (when (eq (gethash (car entry) statuses) 'queued)
@@ -758,14 +768,14 @@ numbers.  Never use one global sequence to discard transient deltas."
     ((or "session.execution.succeeded" "session.execution.failed" "session.execution.interrupted")
      (oset backend turn-state 'idle)
      (oset backend turn-started nil)
-     (when-let* ((id (oref backend active-prompt)))
-       (puthash id (pcase type
-                     ("session.execution.failed" 'failed)
-                     ("session.execution.interrupted" 'cancelled)
-                     (_ 'done))
-                (oref backend prompt-status))
-       (oset backend active-prompt nil)
-       (agent-backend-render backend))
+     ;; One execution can take several queued prompts, so settle them all.
+     (opencode-client--settle-running
+      backend (pcase type
+                ("session.execution.failed" 'failed)
+                ("session.execution.interrupted" 'cancelled)
+                (_ 'done)))
+     (oset backend active-prompt nil)
+     (agent-backend-render backend)
      (when (equal type "session.execution.failed")
        (agent-backend--publish buffer (list :kind 'error :text (opencode-client--error-text data))))
      (agent-backend--publish
