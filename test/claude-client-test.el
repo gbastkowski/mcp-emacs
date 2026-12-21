@@ -629,6 +629,7 @@ records."
                 (list (list :kind 'tool-result :text "a\nb")))
           (claude-client--render)
           (goto-char (point-min))
+          (search-forward ":RESULT:")
           (end-of-line)
           (it "still finds the index with point at end of line"
             (check (claude-client--result-at-point) 0)))
@@ -787,7 +788,21 @@ records."
              (search-forward "[tool: Bash]")
              (check-that (invisible-p (1- (point))))
              (search-forward "** Response\nFinal answer")
-             (check (invisible-p (1- (point))) nil)))
+             (check (invisible-p (1- (point))) nil))
+           (it "keeps one Tools and one Response section when text interleaves tool calls"
+             (setq claude-client--events
+                   (list '(:kind prompt :text "Run commands")
+                         '(:kind tool-use :name "Bash")
+                         '(:kind tool-result :text "one")
+                         '(:kind text :text "Checking more.")
+                         '(:kind tool-use :name "Read")
+                         '(:kind tool-result :text "two")
+                         '(:kind text :text "Done.")))
+             (claude-client--render)
+             (check (how-many "^\\*\\* Tools$" (point-min) (point-max)) 1)
+             (check (how-many "^\\*\\* Response$" (point-min) (point-max)) 1)
+             (check-that (string-match-p "\\*\\* Response\nChecking more.\nDone."
+                                         (buffer-string)))))
       (kill-buffer buf))))
 
 (describe "claude-client--render-event on an unknown kind"

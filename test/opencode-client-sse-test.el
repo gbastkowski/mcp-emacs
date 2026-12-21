@@ -221,7 +221,7 @@
         (it "keeps rendering compatible with the shared conversation UI"
           (agent-backend-render backend)
           (check (buffer-substring-no-properties (point-min) (point-max))
-                 "\n* Hi\n** Response\nHello\n  · Thinking\n** Tools\n*** [tool: read] completed\n"))
+                 "\n* Hi\n** Tools\n*** [tool: read] completed\n** Response\nHello\n  · Thinking\n"))
         (it "preserves upstream prompt and tool status highlighting"
           (check (get-text-property (point-min) 'face) 'opencode-client-prompt-face)
           (goto-char (point-min))
@@ -478,6 +478,27 @@
        (v2-emit buffer "session.execution.interrupted" nil)
        (check-that (string-match-p "queued prompt :cancelled:" (buffer-string)))
        (check (seq-find (lambda (event) (eq (plist-get event :kind) 'prompt)) events) nil))))
+
+(with-v2-client
+  (describe "one prompt's turn"
+    (it "renders one Tools and one Response section, skipping blank reasoning"
+      (opencode-client--put-part backend "u" "u:text"
+                                 '((type . "text") (role . "user") (text . "Move tests")))
+      (dolist (part '(("a:t1" (type . "tool") (tool . "read") (state (status . "completed")))
+                      ("a:r1" (type . "reasoning") (text . "  "))
+                      ("a:t2" (type . "tool") (tool . "grep") (state (status . "completed")))
+                      ("a:x1" (type . "text") (text . "Checked."))
+                      ("a:t3" (type . "tool") (tool . "patch") (state (status . "completed")))
+                      ("a:x2" (type . "text") (text . "Moved the tests."))))
+        (opencode-client--put-part backend "a" (car part) (cons (cons 'id (car part)) (cdr part))))
+      (opencode-client--render)
+      (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+        (check (how-many "^\\*\\* Tools$" (point-min) (point-max)) 1)
+        (check (how-many "^\\*\\* Response$" (point-min) (point-max)) 1)
+        (check (string-search "  · " text) nil)
+        (check-that (string-match-p
+                     "read.*\n\\(.*\n\\)*.*grep.*\n\\(.*\n\\)*.*patch\\(.*\n\\)*\\*\\* Response\nChecked.\nMoved the tests."
+                     text))))))
 
 (test-helper-summary)
 ;;; opencode-client-sse-test.el ends here
