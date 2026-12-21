@@ -1,0 +1,4 @@
+* Release v1.15.1
+
+- Aligning tables no longer freezes Emacs with Org 9.8 and newer.
+  (#158)
