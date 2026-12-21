@@ -41,6 +41,7 @@
 
 (require 'eieio)
 (require 'cl-lib)
+(require 'format-spec)
 (require 'org)
 (require 'seq)
 (require 'subr-x)
@@ -809,24 +810,57 @@ none is visible.  Asked in a session the answer lands in the log and can
 be followed up on; asked one-shot it is rendered in the popup output
 window near the code, and no session state is touched."
   (interactive)
-  (let* ((reference (agent-backend-selection-reference))
-         (prompt (format agent-backend-explain-prompt reference))
-         (visible (and (memq agent-backend-explain-route
+  (let ((reference (agent-backend-selection-reference)))
+    (agent-backend--route-selection-prompt
+     (format agent-backend-explain-prompt reference) reference "Explaining" "explain")))
+
+(defcustom agent-backend-ask-prompt "%q\n\n%r"
+  "Prompt template for `agent-backend-ask-about-selection'.
+`%q' is replaced with the question you type and `%r' with the selection
+reference; `%%' is a literal percent sign.  The default puts the question
+first, so it becomes the prompt's headline in the conversation."
+  :type 'string
+  :group 'agent-backend)
+
+(defvar agent-backend--ask-history nil
+  "Minibuffer history of questions asked about a selection.")
+
+;;;###autoload
+(defun agent-backend-ask-about-selection (question)
+  "Ask QUESTION about the active region (or the line at point).
+Like `agent-backend-explain-selection', but you type the question; it is
+combined with the selection reference by `agent-backend-ask-prompt' and
+routed the same way, following `agent-backend-explain-route'."
+  (interactive
+   (list (read-string (format "Ask about %s: " (agent-backend-selection-reference))
+                      nil 'agent-backend--ask-history)))
+  (when (string-blank-p question)
+    (user-error "No question given"))
+  (let ((reference (agent-backend-selection-reference)))
+    (agent-backend--route-selection-prompt
+     (format-spec agent-backend-ask-prompt `((?q . ,(string-trim question)) (?r . ,reference)))
+     reference "Asking about" "ask")))
+
+(defun agent-backend--route-selection-prompt (prompt reference verb kind)
+  "Send PROMPT about REFERENCE where `agent-backend-explain-route' says.
+VERB starts the confirmation message; KIND names the popup used for a
+one-shot answer."
+  (let ((visible (and (memq agent-backend-explain-route
                              '(session-first session-only))
                        (agent-backend--visible-conversation))))
     (cond
      (visible
       (with-current-buffer visible
         (agent-backend-send agent-backend--instance prompt)
-        (message "Explaining %s in %s" reference (buffer-name visible))))
+        (message "%s %s in %s" verb reference (buffer-name visible))))
      ((eq agent-backend-explain-route 'session-only)
-      (user-error "No visible conversation to explain in (see `agent-backend-explain-route')"))
+      (user-error "No visible conversation to ask in (see `agent-backend-explain-route')"))
      (t
       (require 'mcp-emacs-run)
-      (mcp-emacs-popup-show "Working…" "explain")
+      (mcp-emacs-popup-show "Working…" kind)
       (agent-backend-query
        (agent-backend--query-backend) prompt
-       (lambda (output) (mcp-emacs-popup-show output "explain")))))))
+       (lambda (output) (mcp-emacs-popup-show output kind)))))))
 
 (defun agent-backend--query-backend ()
   "Return a backend instance to answer a session-less query.

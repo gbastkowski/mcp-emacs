@@ -633,6 +633,13 @@ One-shot answers render in the popup output window near your code, and touch no
 session state. `agent-backend-explain-prompt` (default `"explain %s"`) is the
 template.
 
+**Asking about a selection.** `M-x agent-backend-ask-about-selection` works the
+same way, but prompts for your own question first and follows the same
+`agent-backend-explain-route`. `agent-backend-ask-prompt` combines the two:
+`%q` is the question and `%r` the selection reference. The default, `"%q\n\n%r"`,
+makes the question the prompt's headline in the conversation, with the reference
+below it. Previous questions are available in the minibuffer history.
+
 Answering without a session is `agent-backend-query`. Claude shells out to
 `claude -p`; OpenCode uses a throwaway agent session so it can read selection
 references through tools (unlike a text-only generation request). The answer is

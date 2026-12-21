@@ -282,6 +282,33 @@
       (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
       (kill-buffer conv))))
 
+(describe "agent-backend-ask-about-selection"
+  (let (queried)
+    (cl-letf (((symbol-function 'agent-backend-query)
+               (lambda (_b prompt _cb) (setq queried prompt)))
+              ((symbol-function 'agent-backend--query-backend)
+               (lambda () (make-instance 'agent-backend)))
+              ((symbol-function 'mcp-emacs-popup-show)
+               (progn (require 'mcp-emacs-run)
+                      (lambda (content &optional _kind) content)))
+              ((symbol-function 'mcp-emacs-run--ensure-markdown) #'ignore))
+      (with-temp-buffer
+        (insert "some code\n")
+        (goto-char (point-min))
+        (let ((agent-backend-explain-route 'one-shot))
+          (agent-backend-ask-about-selection "  Why a loop?  ")
+          (it "puts the question first and the reference below it by default"
+            (check queried "Why a loop?\n\nsome code"))
+          (let ((agent-backend-ask-prompt "About %r: %q (100%%)"))
+            (agent-backend-ask-about-selection "why?")
+            (it "fills a custom template's question and reference"
+              (check queried "About some code: why? (100%)")))
+          (it "refuses an empty question"
+            (check (condition-case nil
+                       (progn (agent-backend-ask-about-selection " ") 'no-error)
+                     (user-error 'user-error))
+                   'user-error)))))))
+
 ;; `agent-backend-input' is the one verb behind the input key: it sends
 ;; when idle and carries forward when a turn is running, and it never
 ;; interrupts (issue #69).
