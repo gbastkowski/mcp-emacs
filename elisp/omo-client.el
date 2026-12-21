@@ -1,7 +1,7 @@
 ;;; omo-client.el --- Oh My OpenAgent conversations in Emacs -*- lexical-binding: t; -*-
 
 ;; Author: Gunnar Bastkowski
-;; Version: 1.15.1
+;; Version: 1.15.2
 ;; Package-Requires: ((emacs "28.1"))
 ;; Keywords: tools
 ;; URL: https://github.com/gbastkowski/mcp-emacs

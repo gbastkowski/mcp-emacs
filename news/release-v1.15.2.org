@@ -1,0 +1,5 @@
+* Release v1.15.2
+
+- New ~agent-backend-ask-about-selection~ asks your own question about
+  the selection, routed like Explain. ~agent-backend-ask-prompt~
+  customizes the prompt. (#168)
