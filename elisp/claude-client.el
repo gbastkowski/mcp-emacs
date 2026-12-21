@@ -1025,15 +1025,8 @@ tests can render a lone event."
       (format "  (dropped unsent note: %s)" (plist-get event :text))
       'claude-client-pending-face))
     ('prompt
-     (let ((parts (agent-backend-prompt-split (plist-get event :text))))
-       (concat "\n"
-               (claude-client--faced
-                (format "* %s" (car parts))
-                'claude-client-prompt-face)
-               (when-let* ((status (plist-get event :status)))
-                 (format " :%s:" status))
-               (when (cdr parts)
-                 (concat "\n" (cdr parts))))))
+     (agent-backend-render-prompt (plist-get event :text) (plist-get event :status)
+                                  'claude-client-prompt-face))
     ('note
      (concat (claude-client--faced (format "> %s" (plist-get event :text))
                                    'claude-client-note-face)

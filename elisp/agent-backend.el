@@ -1034,6 +1034,16 @@ start with `*' are indented so they cannot open a headline of their own."
                      (replace-regexp-in-string "^\\*" " *" body))))
       (cons (agent-backend-org-heading text) nil))))
 
+(defun agent-backend-render-prompt (text status face)
+  "Render prompt TEXT as a level-1 heading in FACE, tagged with STATUS.
+A blank line after the first line splits off a body paragraph, shown
+under the heading; see `agent-backend-prompt-split'.  STATUS, when
+non-nil, is a symbol or string shown as an Org tag on the heading."
+  (let ((parts (agent-backend-prompt-split text)))
+    (concat (propertize (concat "\n* " (car parts)) 'face face)
+            (when status (format " :%s:" status))
+            (when (cdr parts) (concat "\n" (cdr parts))))))
+
 (defun agent-backend--org-language (info)
   "Return the org babel language named by fence INFO, or nil."
   (when (and info (not (string-empty-p info)))
