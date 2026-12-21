@@ -415,14 +415,9 @@ never launch one):
 - `M-x mcp-emacs-run-send-shift-tab` — cycle Claude's mode.
 - `M-x mcp-emacs-run-send-up` / `-send-down` — arrow keys for history/menu
   navigation.
-- `M-x mcp-emacs-explain-selection-in-current-session` — explain the region (or
-  line at point). When the session buffer is visible in a window, the request is
-  sent to the running TUI as `explain @file:line` (or the selected text for
-  non-file buffers). Otherwise — whether the project has a hidden session or
-  none at all — the explanation is fetched with a one-shot headless CLI call
-  (`claude -p ... --output-format text`) and rendered in the popup output
-  window, so it works without an open session and the answer appears near your
-  code.
+
+To explain a selection, use `M-x agent-backend-explain-selection` (see
+[Shared agent-backend](#shared-agent-backend)).
 
 ### Popup output window
 

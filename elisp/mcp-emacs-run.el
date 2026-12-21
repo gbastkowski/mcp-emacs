@@ -410,47 +410,6 @@ auto-hiding side window).  The window is reused if already shown."
          (display-buffer-alist (cons rule display-buffer-alist)))
     (display-buffer buffer)))
 
-;;;; Headless query
-
-(defun mcp-emacs-run--query-headless (prompt callback)
-  "Run PROMPT non-interactively via the CLI and pass stdout to CALLBACK.
-Invokes the configured executable with `-p PROMPT --output-format text'
-from the current project root, collecting stdout asynchronously.  On a
-zero exit, CALLBACK is called with the collected string.  On failure the
-user is informed and CALLBACK is not called.
-
-`agent-backend-query' on a Claude backend now does the same thing for
-the backend clients (issue #56).  This is deliberately *not* delegated
-to it: this one honours `mcp-emacs-run-executable' and
-`mcp-emacs-run--project-root', and folding it into the backend method
-would silently switch a user who configured only the runner's paths onto
-`claude-client-executable'.  Two short call sites beat changing
-behaviour under a deprecated surface; both go when the runner does."
-  (let* ((default-directory (file-name-as-directory (mcp-emacs-run--project-root)))
-         (out (generate-new-buffer " *mcp-emacs-query-out*"))
-         (err (generate-new-buffer " *mcp-emacs-query-err*")))
-    (make-process
-     :name "mcp-emacs-query"
-     :buffer out
-     :stderr err
-     :noquery t
-     :command (list mcp-emacs-run-executable "-p" prompt "--output-format" "text")
-     :sentinel
-     (lambda (proc _event)
-       (when (memq (process-status proc) '(exit signal))
-         (let ((code (process-exit-status proc))
-               (output (with-current-buffer out (buffer-string)))
-               (errtext (with-current-buffer err (buffer-string))))
-           (unwind-protect
-               (if (and (eq (process-status proc) 'exit) (zerop code))
-                   (funcall callback output)
-                 (message "mcp-emacs query failed (exit %s): %s"
-                          code (string-trim (if (string-empty-p errtext)
-                                                 output
-                                               errtext))))
-             (when (buffer-live-p out) (kill-buffer out))
-             (when (buffer-live-p err) (kill-buffer err)))))))))
-
 ;;;; Commands
 
 ;;;###autoload
@@ -626,11 +585,6 @@ Useful to accept a default or submit without typing a prompt."
   (interactive)
   (mcp-emacs-run--send "\e[B"))
 
-(defun mcp-emacs-run--session-visible-p (root)
-  "Return non-nil when any of ROOT's live session buffers is shown in a window."
-  (seq-some (lambda (buf) (get-buffer-window buf t))
-            (mcp-emacs-run--project-sessions root)))
-
 ;;;###autoload
 (defun mcp-emacs-run-mention-selection ()
   "Insert an at-mention of the current selection into the runner prompt.
@@ -648,32 +602,6 @@ line is a genuinely different mechanism from queueing a mention."
   (let ((reference (mcp-emacs-run--selection-reference)))
     (mcp-emacs-run--send-to-buffer (mcp-emacs-run--resolve-session)
                                    (concat reference " "))))
-
-;;;###autoload
-(defun mcp-emacs-explain-selection-in-current-session ()
-  "Explain the current selection, routing output by session visibility.
-Builds a reference for the active region (or point).  When the current
-project's runner session buffer is visible in a window, the explain
-request is sent to and submitted in that live session.  Otherwise —
-whether the project has a hidden session or no session at all — the
-explanation is fetched with a one-shot headless query and rendered in
-the popup output window.  Does not require or launch a TUI session.
-
-Superseded by `agent-backend-explain-selection', which routes the same
-way over whichever backend is live and takes
-`agent-backend-explain-route' for whether to prefer a session at all
-\(issue #56).  This stays while the runner does: its target is an eat
-terminal, which is not an `agent-backend' and cannot be resolved as
-one."
-  (interactive)
-  (let* ((root (mcp-emacs-run--project-root))
-         (prompt (concat "explain " (mcp-emacs-run--selection-reference))))
-    (if (mcp-emacs-run--session-visible-p root)
-        (mcp-emacs-run-send-prompt prompt)
-      (mcp-emacs-popup-show "Working…" "explain")
-      (mcp-emacs-run--query-headless
-       prompt
-       (lambda (output) (mcp-emacs-popup-show output "explain"))))))
 
 (provide 'mcp-emacs-run)
 

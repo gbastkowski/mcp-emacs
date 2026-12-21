@@ -807,10 +807,7 @@ conversation that is on screen, since \"explain this\" is usually part of
 the work already in that context, falling back to a one-shot query when
 none is visible.  Asked in a session the answer lands in the log and can
 be followed up on; asked one-shot it is rendered in the popup output
-window near the code, and no session state is touched.
-
-Generalised from `mcp-emacs-explain-selection-in-current-session' (issue
-#56), which routed this way but only ever over the eat runner."
+window near the code, and no session state is touched."
   (interactive)
   (let* ((reference (agent-backend-selection-reference))
          (prompt (format agent-backend-explain-prompt reference))

@@ -1893,9 +1893,7 @@ once from the project root and its stdout handed over.  Asynchronous, so
 Emacs stays responsive while the model thinks.
 
 On a non-zero exit the user is told and CALLBACK is *not* called, so a
-caller cannot mistake an error message for an answer.  Moved here from
-`mcp-emacs-run--query-headless' (issue #56): the capability is Claude's,
-not the eat terminal's, and the runner is on its way out."
+caller cannot mistake an error message for an answer."
   (let* ((default-directory
           (file-name-as-directory (agent-backend--current-project-root)))
          (out (generate-new-buffer " *claude-query-out*"))
