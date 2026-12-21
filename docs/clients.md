@@ -280,10 +280,9 @@ On macOS, `opencode-client-launchd-label` still supports kickstarting an existin
 launchd agent; configure the **same port and password** on both sides. No random
 port is allocated for launchd.
 
-**Rendering.** Human prompts are marked `>>>`, assistant prose is fontified as
-Markdown when the optional `markdown-mode` package is present, reasoning is
-dimmed, and tool statuses are colour-coded. Without Markdown support, prose
-remains readable as plain text.
+**Rendering.** Human prompts are top-level Org headings, assistant prose is
+rendered as Org (fenced code becomes source blocks), reasoning is dimmed, and
+tool statuses are colour-coded.
 
 Tool calls also show their arguments, result previews, error messages and file
 attachment labels. Completed calls show a duration when timestamps are available.

@@ -1124,6 +1124,25 @@ untouched."
   "Insert a Tools heading identified by its first tool ID."
   (insert (propertize "** Tools" 'agent-backend-tool-group id) "\n"))
 
+(defun agent-backend--insert-entries (entries)
+  "Insert each non-blank string of ENTRIES on its own line."
+  (dolist (entry entries)
+    (unless (string-blank-p entry)
+      (insert entry)
+      (unless (string-suffix-p "\n" entry) (insert "\n")))))
+
+(defun agent-backend-insert-turn (tools response &optional group-id)
+  "Insert one prompt's TOOLS and RESPONSE, each as a single section.
+TOOLS and RESPONSE are lists of rendered strings in order; blank ones
+are skipped and an empty list inserts no heading.  GROUP-ID names the
+Tools section so its fold survives re-rendering."
+  (when (seq-remove #'string-blank-p tools)
+    (agent-backend--insert-tool-group group-id)
+    (agent-backend--insert-entries tools))
+  (when (seq-remove #'string-blank-p response)
+    (insert "** Response\n")
+    (agent-backend--insert-entries response)))
+
 (defun agent-backend--fold-tool-groups (open)
   "Fold rendered tool groups by default, except IDs recorded in OPEN."
   (when (derived-mode-p 'agent-backend-mode)

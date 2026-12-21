@@ -572,51 +572,48 @@ BACKEND supplies live tool executions."
                           (get-buffer-window-list (current-buffer) nil t)))
            (open-groups (agent-backend--open-tool-groups))
            (inhibit-read-only t)
-           section)
+           tools response group)
       (dolist (message messages)
         (when (equal (alist-get 'role message) "toolResult")
           (puthash (alist-get 'toolCallId message) message results)))
       (erase-buffer)
-      (cl-loop
-       for message in messages
-       for index from 0
-       do (pcase (alist-get 'role message)
-            ("user"
-             (let ((status (omo-client--status backend messages index)))
-               (insert (propertize
-                        (concat "\n* >>> "
-                                (agent-backend-org-heading
-                                 (omo-client--text (alist-get 'content message))))
-                        'face 'omo-client-prompt-face)
-                       (if status (format " :%s:" status) "") "\n")
-               (setq section nil)))
-            ("assistant"
-             (dolist (block (and (listp (alist-get 'content message))
-                                 (alist-get 'content message)))
-               (pcase (alist-get 'type block)
-                 ("toolCall"
-                  (unless (eq section 'tools)
-                    (agent-backend--insert-tool-group (alist-get 'id block))
-                    (setq section 'tools))
-                  (insert (omo-client--render-tool backend block results)))
-                 ((and (or "text" "thinking") kind)
-                  (let ((text (alist-get (if (equal kind "text") 'text 'thinking) block)))
-                    (unless (string-blank-p (or text ""))
-                      (unless (eq section 'response)
-                        (insert "** Response\n")
-                        (setq section 'response))
-                      (insert (if (equal kind "text")
+      (cl-flet ((flush ()
+                  (agent-backend-insert-turn (nreverse tools) (nreverse response) group)
+                  (setq tools nil response nil group nil)))
+        (cl-loop
+         for message in messages
+         for index from 0
+         do (pcase (alist-get 'role message)
+              ("user"
+               (flush)
+               (let ((status (omo-client--status backend messages index)))
+                 (insert (propertize
+                          (concat "\n* "
+                                  (agent-backend-org-heading
+                                   (omo-client--text (alist-get 'content message))))
+                          'face 'omo-client-prompt-face)
+                         (if status (format " :%s:" status) "") "\n")))
+              ("assistant"
+               (dolist (block (and (listp (alist-get 'content message))
+                                   (alist-get 'content message)))
+                 (pcase (alist-get 'type block)
+                   ("toolCall"
+                    (unless group (setq group (alist-get 'id block)))
+                    (push (omo-client--render-tool backend block results) tools))
+                   ((and (or "text" "thinking") kind)
+                    (let ((text (alist-get (if (equal kind "text") 'text 'thinking) block)))
+                      (unless (string-blank-p (or text ""))
+                        (push (if (equal kind "text")
                                   (agent-backend-org-prose text)
                                 (propertize (concat "  · " (agent-backend-org-prose text))
                                             'face 'shadow))
-                              "\n"))))))
-             (when-let* ((failure (alist-get 'errorMessage message)))
-               (unless (eq section 'response)
-                 (insert "** Response\n")
-                 (setq section 'response))
-               (insert (propertize (concat "  !! " failure) 'face 'omo-client-error-face) "\n")))))
+                              response))))))
+               (when-let* ((failure (alist-get 'errorMessage message)))
+                 (push (propertize (concat "  !! " failure) 'face 'omo-client-error-face)
+                       response)))))
+        (flush))
       (dolist (text (oref backend queued))
-        (insert (propertize (concat "\n* >>> " (agent-backend-org-heading text))
+        (insert (propertize (concat "\n* " (agent-backend-org-heading text))
                             'face 'omo-client-prompt-face)
                 " :queued:\n"))
       (agent-backend--fold-tool-groups open-groups)

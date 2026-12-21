@@ -201,7 +201,7 @@
       (opencode-client--put-part backend "later" "later:user"
                                  '((type . "text") (role . "user") (text . "Hi")))
       (opencode-client--render)
-      (check-that (string-match-p "^\\* >>> Hi$" (buffer-string)))))
+      (check-that (string-match-p "^\\* Hi$" (buffer-string)))))
   (describe "TAB dispatches between the tool toggle and org folding"
     (it "toggles the tool's details on a tool call"
       (opencode-client--render)
