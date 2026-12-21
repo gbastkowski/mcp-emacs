@@ -1,0 +1,13 @@
+* Release v1.15.0
+
+- New ~agent-notify-mode~ alerts you when an agent finishes a reply or
+  needs input, unless its conversation is visible in a focused frame.
+  (#159)
+- Markdown links in replies render as Org links, and tables are
+  aligned. (#155, #158)
+- OpenCode prompts no longer stay ~:running:~ after their execution
+  ends. (#161)
+- OpenCode replies no longer appear as repeated reasoning lines. (#163)
+- Prompts with a blank line after the first line show as a headline
+  with a paragraph below in OpenCode and OmO too. (#165)
+- Removed ~mcp-emacs-explain-selection-in-current-session~. (#156)
